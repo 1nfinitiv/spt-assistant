@@ -1,1 +1,34 @@
-
+{
+  "record_id": "SPT_00024",
+  "context": {
+    "year": 2025,
+    "org_code": "OO_026",
+    "class_code": "9А",
+    "age": 15,
+    "gender": "М"
+  },
+  "catboost_output": {
+    "predicted_priority": 1,
+    "priority_label": "hidden_signal_low_risk",
+    "needs_attention": 1,
+    "probabilities": {
+      "0": 0.14,
+      "1": 0.72,
+      "2": 0.09,
+      "3": 0.05
+    },
+    "top_drivers": [
+      {"feature": "ИМ", "value": 9, "contribution": 0.28},
+      {"feature": "ТР", "value": 8, "contribution": 0.21},
+      {"feature": "ФУ", "value": 3, "contribution": 0.16},
+      {"feature": "СП", "value": 3, "contribution": 0.12}
+    ]
+  },
+  "indices_and_scales": {
+    "ИРП": 45.24,
+    "КВЕРИПО": 0.826,
+    "ЛЖ": 6,
+    "formal_risk_group": "low",
+    "hidden_signal_flag": 1
+  }
+}

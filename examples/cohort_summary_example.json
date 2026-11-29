@@ -1,1 +1,28 @@
-
+{
+  "scope": {
+    "year": 2025,
+    "org_code": "OO_026",
+    "class_code": "all",
+    "total_records": 10000,
+    "needs_attention_count": 2241,
+    "needs_attention_share": 0.2241
+  },
+  "priority_distribution": {
+    "0_routine_low_risk": 7759,
+    "1_hidden_signal_low_risk": 791,
+    "2_high_risk": 716,
+    "3_critical_risk": 734
+  },
+  "scales_summary": {
+    "top_elevated_risk_scales": [
+      {"feature": "ПВГ", "mean": 5.4, "high_share": 0.24},
+      {"feature": "ТР", "mean": 5.1, "high_share": 0.21},
+      {"feature": "ИМ", "mean": 4.9, "high_share": 0.19}
+    ],
+    "lowest_protective_scales": [
+      {"feature": "ДО", "mean": 5.8, "low_share": 0.22},
+      {"feature": "СА", "mean": 6.0, "low_share": 0.18}
+    ]
+  },
+  "notable_hidden_signals_count": 791
+}
