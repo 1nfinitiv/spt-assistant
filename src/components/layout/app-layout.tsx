@@ -1,3 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
+import { resultsQuery, jobsQuery } from "@/services/api";
+import { latest, pending } from "@/services/session";
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -28,6 +31,14 @@ const nav = [
 ] as const;
 export function AppLayout({ children }: { children: ReactNode }) {
   const settings = useSettings();
+  const { data: all = [] } = useQuery({ ...resultsQuery, enabled: notificationsEnabled() });
+  const { data: jobs = [] } = useQuery({ ...jobsQuery, enabled: notificationsEnabled() });
+  function notificationsEnabled() {
+    return typeof window !== "undefined";
+  }
+  const active = latest(all);
+  const review = active.filter(pending).length;
+  const first = active.filter((r) => !pending(r) && r.priority === "first").length;
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState(false);
   const [help, setHelp] = useState(false);
@@ -81,8 +92,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
           </Button>
           {help && (
             <div className="sidebar-note">
-              Это демонстрационный прототип. Импорт принимает CSV и XLSX с колонкой «Код учащегося».
-              Все данные вымышлены.
+              Выберите школу и учебный год при импорте. Используйте обезличенную выгрузку СПТ с
+              баллами и стэнами. Все данные вымышлены.
             </div>
           )}
           <div className="sidebar-note">
@@ -90,7 +101,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
               <ShieldCheck size={15} />
               Конфиденциальность данных
             </strong>
-            Результаты доступны только специалистам. Персональные данные учащихся не используются.
+            Не вводите имена и контакты учащихся. Доступ к устройству должен быть ограничен.
           </div>
           <div className="sidebar-footer">
             <span>СПТ Ассистент</span>
@@ -114,14 +125,14 @@ export function AppLayout({ children }: { children: ReactNode }) {
             <span>
               {settings.organization}
               <span className="block mt-1 text-[10px] font-normal text-muted-foreground">
-                Образовательная организация
+                Организация по умолчанию
               </span>
             </span>
           </div>
           <div className="header-tools">
             <span className="cycle-badge">
               <span className="dot" />
-              Цикл 2026–2027
+              Локальный режим
             </span>
             <Button
               variant="ghost"
@@ -132,10 +143,19 @@ export function AppLayout({ children }: { children: ReactNode }) {
               className="relative text-muted-foreground"
             >
               <Bell size={18} />
-              <span className="absolute right-2 top-1.5 size-1.5 rounded-full bg-attention" />
+              {((settings.notifications[2] && review > 0) ||
+                (settings.notifications[1] && first > 0)) && (
+                <span className="absolute right-2 top-1.5 size-1.5 rounded-full bg-attention" />
+              )}
             </Button>
             <Link to="/settings" className="profile">
-              <span className="avatar">АС</span>
+              <span className="avatar">
+                {settings.name
+                  .split(" ")
+                  .slice(0, 2)
+                  .map((s) => s[0])
+                  .join("")}
+              </span>
               <span className="profile-copy">
                 <strong className="block font-semibold">{settings.name}</strong>
                 <span className="block text-muted-foreground mt-1 text-[9px]">{settings.role}</span>
@@ -146,10 +166,24 @@ export function AppLayout({ children }: { children: ReactNode }) {
           {notifications && (
             <div className="notification-popover">
               <strong>Уведомления</strong>
-              <p className="small-note mt-3">
-                Обработка файла «Результаты_гимназия_12.xlsx» завершена.
-              </p>
-              <p className="small-note mt-3">Все уведомления демонстрационные.</p>
+              {settings.notifications[0] && jobs[0] && (
+                <p className="small-note mt-3">
+                  Последняя загрузка · {jobs[0].name} · {jobs[0].count} анкет
+                </p>
+              )}
+              {settings.notifications[1] && (
+                <p className="small-note mt-3">Первоочередное внимание · {first}</p>
+              )}
+              {settings.notifications[2] && (
+                <p className="small-note mt-3">На проверку · {review}</p>
+              )}
+              <Link
+                to="/results"
+                onClick={() => setNotifications(false)}
+                className="text-primary text-xs"
+              >
+                Все результаты
+              </Link>
             </div>
           )}
         </header>

@@ -1,3 +1,4 @@
+import { pending } from "@/services/session";
 import { ResponsiveContainer, PieChart, Pie, Cell, Tooltip } from "recharts";
 import type { StudentResult } from "@/types";
 import { formatNumber } from "./shared";
@@ -9,20 +10,23 @@ export const chartColors = {
 };
 export function Distribution({ data }: { data: StudentResult[] }) {
   const values = [
+    ...(data.some(pending)
+      ? [{ key: "muted", name: "На проверку", value: data.filter(pending).length }]
+      : []),
     {
       key: "none",
       name: "Без дополнительных оснований",
-      value: data.filter((r) => r.priority === "none").length,
+      value: data.filter((r) => !pending(r) && r.priority === "none").length,
     },
     {
       key: "additional",
       name: "Дополнительное внимание",
-      value: data.filter((r) => r.priority === "additional").length,
+      value: data.filter((r) => !pending(r) && r.priority === "additional").length,
     },
     {
       key: "first",
       name: "Первоочередное внимание",
-      value: data.filter((r) => r.priority === "first").length,
+      value: data.filter((r) => !pending(r) && r.priority === "first").length,
     },
   ];
   return (

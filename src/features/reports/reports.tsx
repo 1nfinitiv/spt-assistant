@@ -1,3 +1,4 @@
+import { latest } from "@/services/session";
 import { useState } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { FileText, Users, Building2, Files, Download, Eye, Check } from "lucide-react";
@@ -22,9 +23,10 @@ const types = [
   { name: "Сводный отчёт по циклу", icon: Files },
 ];
 export function Reports() {
-  const { data } = useSuspenseQuery(resultsQuery);
+  const { data: all } = useSuspenseQuery(resultsQuery);
+  const data = latest(all);
   const [type, setType] = useState("Сводный отчёт по циклу");
-  const [filters, setFilters] = useState<Filters>({ cycle: "2026–2027" });
+  const [filters, setFilters] = useState<Filters>({});
   const [student, setStudent] = useState(data[0]?.id ?? "");
   const [generated, setGenerated] = useState<{ type: string; rows: StudentResult[] } | null>(null);
   const [preview, setPreview] = useState(false);
@@ -80,7 +82,7 @@ export function Reports() {
       </div>
       <Panel title="Параметры отчёта" subtitle={type}>
         <div className="section-content">
-          <div className="flex flex-wrap gap-3 mb-5">
+          <div className="report-filters mb-5">
             {type === "Индивидуальный отчёт" ? (
               <SelectField
                 label="Код учащегося для отчёта"
@@ -89,7 +91,10 @@ export function Reports() {
                   setStudent(v);
                   setGenerated(null);
                 }}
-                options={data.map((r) => ({ value: r.id, label: r.code }))}
+                options={data.map((r) => ({
+                  value: r.id,
+                  label: r.code + " · " + r.group + " · " + r.cycle + " · " + r.id,
+                }))}
               />
             ) : (
               <DataFilters
@@ -104,8 +109,8 @@ export function Reports() {
             )}
           </div>
           <p className="small-note mb-5">
-            Отчёт содержит только обезличенные демонстрационные данные. Рекомендации отмечены как
-            примеры.
+            Проверьте выбранные организации и период. В отчёт попадут последние активные попытки за
+            каждый цикл. Отклонённые рекомендации исключены.
           </p>
           <Button onClick={generate}>
             <Files />
@@ -164,7 +169,7 @@ export function Reports() {
         <DialogContent className="max-w-2xl">
           <DialogTitle>Предварительный просмотр</DialogTitle>
           <DialogDescription>
-            Демонстрационный отчёт · не официальное заключение СПТ
+            Черновик для специалиста · проверьте перед использованием
           </DialogDescription>
           <div className="max-h-[55vh] overflow-auto text-xs leading-loose whitespace-pre-wrap border-t border-border pt-4">
             {generated && reportLines(generated.type, generated.rows).join("\n")}

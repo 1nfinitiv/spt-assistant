@@ -1,28 +1,43 @@
 {
   "scope": {
-    "year": 2025,
-    "org_code": "OO_026",
-    "class_code": "all",
-    "total_records": 10000,
-    "needs_attention_count": 2241,
-    "needs_attention_share": 0.2241
+    "total_records": 5000,
+    "attention_count": 669,
+    "attention_share": 0.1338,
+    "extreme_high_risk_count": 101,
+    "uncalibrated_hidden_flag_share": 0.9212,
+    "shap_rows_computed": 669,
+    "shap_seconds": 1.01,
+    "total_seconds": 3.95
   },
-  "priority_distribution": {
-    "0_routine_low_risk": 7759,
-    "1_hidden_signal_low_risk": 791,
-    "2_high_risk": 716,
-    "3_critical_risk": 734
+  "risk_distribution": {
+    "0_low_risk": 4331,
+    "1_high_risk": 568,
+    "2_extreme_high_risk": 101
   },
   "scales_summary": {
     "top_elevated_risk_scales": [
-      {"feature": "ПВГ", "mean": 5.4, "high_share": 0.24},
-      {"feature": "ТР", "mean": 5.1, "high_share": 0.21},
-      {"feature": "ИМ", "mean": 4.9, "high_share": 0.19}
+      {
+        "feature": "Фрустрированность_sten",
+        "mean": 3.54,
+        "high_share_ge_8": 0.0198
+      },
+      {
+        "feature": "Стремление к риску_sten",
+        "mean": 3.28,
+        "high_share_ge_8": 0.0194
+      }
     ],
     "lowest_protective_scales": [
-      {"feature": "ДО", "mean": 5.8, "low_share": 0.22},
-      {"feature": "СА", "mean": 6.0, "low_share": 0.18}
+      {
+        "feature": "Принятие родителями_sten",
+        "mean": 3.06,
+        "low_share_le_3": 0.2826
+      },
+      {
+        "feature": "Самоэффективность_sten",
+        "mean": 5.02,
+        "low_share_le_3": 0.2012
+      }
     ]
-  },
-  "notable_hidden_signals_count": 791
+  }
 }

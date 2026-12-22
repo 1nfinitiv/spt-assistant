@@ -6,8 +6,8 @@ import { pool } from "./db/pool.ts";
 async function main() {
   await migrate();
   const app = createApp();
-  app.listen(config.port, () => {
-    console.log(`API СПТ: http://localhost:${config.port}`);
+  app.listen(config.port, process.env.SPT_DEMO ? "127.0.0.1" : "localhost", () => {
+    console.log(`API СПТ: http://${process.env.SPT_DEMO?"127.0.0.1":"localhost"}:${config.port}`);
     console.log("Документация эндпоинтов: GET /health");
   });
 }

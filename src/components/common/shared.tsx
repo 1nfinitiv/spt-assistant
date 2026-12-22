@@ -1,3 +1,6 @@
+import { useQuery } from "@tanstack/react-query";
+import { resultsQuery } from "@/services/api";
+import { useSchools } from "@/services/session";
 import { Info, SearchX } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Filters } from "@/types";
@@ -25,11 +28,8 @@ export function DemoNotice() {
   return (
     <div className="demo-banner">
       <Info size={15} />
-      <span>
-        Демонстрационные данные. Результаты и рекомендации не являются официальными заключениями
-        СПТ.
-      </span>
-      <span className="demo-tag">ДЕМО-РЕЖИМ</span>
+      <span>Прогноз и черновики требуют проверки специалистом. Используйте учебные данные.</span>
+      <span className="demo-tag">ПРОТОТИП</span>
     </div>
   );
 }
@@ -94,6 +94,7 @@ export function SelectField({
   return (
     <select
       className="field"
+      title={options.find((o) => o.value === value)?.label || label}
       aria-label={label}
       value={value}
       onChange={(e) => onChange(e.target.value)}
@@ -117,6 +118,12 @@ export function DataFilters({
   cycle?: boolean;
   group?: boolean;
 }) {
+  const organizations = useSchools();
+  const { data: rows = [] } = useQuery(resultsQuery);
+  const ages = [...new Set(rows.map((r) => r.age))].sort();
+  const groups = [...new Set(rows.map((r) => r.group))].sort((a, b) =>
+    a.localeCompare(b, "ru", { numeric: true }),
+  );
   return (
     <>
       {cycle && (
@@ -126,7 +133,9 @@ export function DataFilters({
           onChange={(v) => setFilters({ ...filters, cycle: v })}
           options={[
             { value: "", label: "Все циклы" },
+            { value: "2027–2028", label: "2027–2028 учебный год" },
             { value: "2026–2027", label: "2026–2027 учебный год" },
+            { value: "2024–2025", label: "2024–2025 учебный год" },
             { value: "2025–2026", label: "2025–2026 учебный год" },
           ]}
         />
@@ -146,7 +155,7 @@ export function DataFilters({
         onChange={(v) => setFilters({ ...filters, age: v })}
         options={[
           { value: "", label: "Все возрастные категории" },
-          ...["13–14 лет", "15–16 лет", "17–18 лет"].map((a) => ({ value: a, label: a })),
+          ...ages.map((a) => ({ value: a, label: a })),
         ]}
       />
       {group && (
@@ -156,10 +165,7 @@ export function DataFilters({
           onChange={(v) => setFilters({ ...filters, group: v })}
           options={[
             { value: "", label: "Все классы / группы" },
-            ...Array.from(
-              { length: 15 },
-              (_, i) => `${7 + Math.floor(i / 3)}${["А", "Б", "В"][i % 3]}`,
-            ).map((a) => ({ value: a, label: a })),
+            ...groups.map((a) => ({ value: a, label: a })),
           ]}
         />
       )}

@@ -31,3 +31,24 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+__pycache__/
+*.py[cod]
+*.pkl
+
+catboost_info/
+artifacts/attention_cards.jsonl
+artifacts/cohort_summary.json
+artifacts/test_proba.npy
+
+.venv/
+.local/
+
+# Local exports and confidential input files
+*.xlsx
+*.xls
+*.csv
+!examples/test-data/СПТ-2025-Первичная.xlsx
+!examples/test-data/СПТ-2025-Повтор.xlsx
+!artifacts/feature_importance.csv
+.env.*
+!.env.example

@@ -22,6 +22,10 @@ export async function seedIfEmpty() {
         [org.id, org.name, org.shortName],
       );
     }
+    if (["1", "check"].includes(process.env.SPT_DEMO || "")) {
+      await client.query("COMMIT");
+      return;
+    }
     for (let i = 0; i < 48; i += 1) {
       const id = `СПТ-${String(1024 + i).padStart(5, "0")}`;
       const code = `УЧ-${String(2401 + i).padStart(5, "0")}`;
@@ -57,7 +61,14 @@ export async function seedIfEmpty() {
       }
       await client.query(
         `INSERT INTO classifications (id, result_id, priority, grounds, model, payload) VALUES ($1, $2, $3, $4, $5, $6)`,
-        [randomUUID(), id, classification.priority, classification.grounds, classification.model, classification],
+        [
+          randomUUID(),
+          id,
+          classification.priority,
+          classification.grounds,
+          classification.model,
+          classification,
+        ],
       );
       for (const rec of llm.recommendations) {
         await client.query(
@@ -67,7 +78,13 @@ export async function seedIfEmpty() {
       }
       await client.query(
         `INSERT INTO history_entries (id, result_id, user_name, action, comment) VALUES ($1, $2, $3, $4, $5)`,
-        [randomUUID(), id, "Система", "Демонстрационный анализ завершён", "Созданы примеры показателей и рекомендаций."],
+        [
+          randomUUID(),
+          id,
+          "Система",
+          "Демонстрационный анализ завершён",
+          "Созданы примеры показателей и рекомендаций.",
+        ],
       );
     }
     await client.query(

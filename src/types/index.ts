@@ -30,6 +30,11 @@ export interface AnalysisResult {
   history: HistoryEntry[];
 }
 export interface StudentResult {
+  review?: string;
+  verified?: boolean;
+  archived?: boolean;
+  createdAt?: string;
+  batchId?: string;
   id: string;
   code: string;
   organizationId: string;

@@ -2,12 +2,16 @@ import express from "express";
 import cors from "cors";
 import { config } from "./config.ts";
 import {
+  generateDraft,
   addComment,
   addJob,
   analyzeResult,
   getClassification,
   getRecommendations,
   getResult,
+  inspectRows,
+  markRows,
+  newSchool,
   importRows,
   listJobs,
   listOrganizations,
@@ -19,12 +23,24 @@ import {
 export function createApp() {
   const app = express();
   app.use(cors({ origin: config.corsOrigin }));
-  app.use(express.json({ limit: "2mb" }));
+  app.use(express.json({ limit: "20mb" }));
 
+  app.post("/api/spt/results/:id/draft", async (req, res) => {
+    res.json(await generateDraft(String(req.params.id), String(req.body?.extra || "")));
+  });
   app.get("/health", (_req, res) => {
     res.json({ ok: true, service: "spt-backend" });
   });
 
+  app.post("/api/organizations", async (req, res) => {
+    res.json(await newSchool(String(req.body.name || "")));
+  });
+  app.post("/api/spt/check", async (req, res) => {
+    res.json(await inspectRows(req.body.organizationId, req.body.rows));
+  });
+  app.post("/api/spt/mark", async (req, res) => {
+    res.json(await markRows(req.body.ids, req.body.action, req.body.user));
+  });
   app.get("/api/organizations", async (_req, res) => {
     res.json(await listOrganizations());
   });
@@ -102,7 +118,11 @@ export function createApp() {
       res.status(400).json({ error: "Нужен комментарий" });
       return;
     }
-    const result = await addComment(String(req.params.id), body.comment.trim(), body.user ?? "Специалист");
+    const result = await addComment(
+      String(req.params.id),
+      body.comment.trim(),
+      body.user ?? "Специалист",
+    );
     if (!result) {
       res.status(404).json({ error: "Результат не найден" });
       return;
@@ -154,10 +174,14 @@ export function createApp() {
     res.status(201).json(imported);
   });
 
-  app.use((error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-    console.error(error);
-    res.status(500).json({ error: error instanceof Error ? error.message : "Внутренняя ошибка сервера" });
-  });
+  app.use(
+    (error: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+      console.error(error);
+      res
+        .status(500)
+        .json({ error: error instanceof Error ? error.message : "Внутренняя ошибка сервера" });
+    },
+  );
 
   return app;
 }

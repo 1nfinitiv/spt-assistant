@@ -12,7 +12,11 @@ export const getRouter = () => {
     scrollRestoration: true,
     // Lets Query own freshness; set caching defaults on the QueryClient, not the router.
     defaultPreloadStaleTime: 0,
-    defaultPendingComponent: () => <div className="empty-state" role="status">Загрузка данных…</div>,
+    defaultPendingComponent: () => (
+      <div className="empty-state" role="status">
+        Загрузка данных…
+      </div>
+    ),
   });
 
   return router;

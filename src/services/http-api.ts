@@ -1,3 +1,4 @@
+import { organizations } from "./mock";
 import type { ImportJob, StudentResult } from "@/types";
 import type { mock } from "./mock";
 
@@ -5,7 +6,7 @@ function apiBase() {
   return String(import.meta.env.VITE_API_URL || "http://localhost:4000").replace(/\/$/, "");
 }
 
-async function request<T>(path: string, init?: RequestInit): Promise<T> {
+export async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const response = await fetch(`${apiBase()}${path}`, {
     ...init,
     headers: {
@@ -15,6 +16,7 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   });
   if (!response.ok) {
     const body = await response.text();
+    if (body.startsWith("{")) throw Error(JSON.parse(body).error);
     throw new Error(body || `API ${response.status}`);
   }
   if (response.status === 204) return undefined as T;
@@ -22,13 +24,34 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 }
 
 export const httpApi: typeof mock = {
-  getResults: () => request<StudentResult[]>("/api/spt/results"),
+  getResults: async () => {
+    const [list, schools] = await Promise.all([
+      request<StudentResult[]>("/api/spt/results"),
+      request<typeof organizations>("/api/organizations"),
+    ]);
+    if (typeof window !== "undefined") organizations.splice(0, organizations.length, ...schools);
+    return list.map((r) =>
+      /^1[АБ]$/.test(r.group) && r.grounds.includes("С-170")
+        ? { ...r, group: "Группа " + r.group }
+        : r,
+    );
+  },
   getJobs: () => request<ImportJob[]>("/api/spt/jobs"),
-  updateRecommendation: async (id, recId, status, description, comment = "", user = "Специалист") => {
-    await request(`/api/spt/results/${encodeURIComponent(id)}/recommendations/${encodeURIComponent(recId)}`, {
-      method: "PATCH",
-      body: JSON.stringify({ status, description, comment, user }),
-    });
+  updateRecommendation: async (
+    id,
+    recId,
+    status,
+    description,
+    comment = "",
+    user = "Специалист",
+  ) => {
+    await request(
+      `/api/spt/results/${encodeURIComponent(id)}/recommendations/${encodeURIComponent(recId)}`,
+      {
+        method: "PATCH",
+        body: JSON.stringify({ status, description, comment, user }),
+      },
+    );
     return request<StudentResult[]>("/api/spt/results");
   },
   addComment: async (id, comment, user = "Специалист") => {
@@ -53,3 +76,10 @@ export const httpApi: typeof mock = {
     });
   },
 };
+
+export function generatePlan(id: string, extra: string) {
+  return request("/api/spt/results/" + encodeURIComponent(id) + "/draft", {
+    method: "POST",
+    body: JSON.stringify({ extra }),
+  });
+}

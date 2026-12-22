@@ -1,3 +1,4 @@
+import { latest, pending, useSchools } from "@/services/session";
 import { useState } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -32,17 +33,24 @@ import { Button } from "@/components/ui/button";
 export function Dashboard() {
   const { data: all } = useSuspenseQuery(resultsQuery);
   const { data: jobs } = useSuspenseQuery(jobsQuery);
-  const [cycle, setCycle] = useState("2026–2027");
-  const data = filterResults(all, { cycle });
+  const [cycle, setCycle] = useState("2025–2026");
+  const schools = useSchools();
+  const [org, setOrg] = useState("");
+  const [group, setGroup] = useState("");
+  const organizations = schools.filter((o) => !org || o.id === org);
+  const scope = filterResults(latest(all), { cycle, organization: org });
+  const data = scope.filter((r) => !group || r.group === group);
+  const review = data.filter(pending);
+  const processed = data.filter((r) => !pending(r));
   const done = data.filter((r) => r.status === "done").length;
-  const first = data.filter((r) => r.priority === "first");
-  const additional = data.filter((r) => r.priority === "additional");
+  const first = processed.filter((r) => r.priority === "first");
+  const additional = processed.filter((r) => r.priority === "additional");
   const percent = data.length ? Math.round((done / data.length) * 100) : 0;
   const metrics = [
     {
-      label: "Всего анкет",
+      label: "Учеников в выборке",
       value: formatNumber(data.length),
-      foot: "В текущем цикле тестирования",
+      foot: "Последняя активная попытка · " + cycle,
       icon: Files,
       color: "",
     },
@@ -68,9 +76,9 @@ export function Dashboard() {
       color: "text-warning bg-warning-soft",
     },
     {
-      label: "Обработка завершена",
-      value: `${percent}%`,
-      foot: `Осталось ${data.length - done} анкет`,
+      label: "На проверку",
+      value: formatNumber(review.length),
+      foot: "Сверить достоверность и полноту",
       icon: CheckCheck,
       color: "text-success bg-success-soft",
     },
@@ -79,16 +87,21 @@ export function Dashboard() {
     <>
       <PageHeading
         title="Обзор результатов СПТ"
-        subtitle="Общая картина тестирования и результаты, требующие внимания"
+        subtitle="Текущая выборка · без архивных и предыдущих попыток"
       >
         <div className="flex items-center gap-2">
           <CalendarDays size={15} className="text-muted-foreground" />
           <SelectField
             label="Цикл обзора"
             value={cycle}
-            onChange={setCycle}
+            onChange={(v) => {
+              setCycle(v);
+              setGroup("");
+            }}
             options={[
+              { value: "2027–2028", label: "2027–2028 учебный год" },
               { value: "2026–2027", label: "2026–2027 учебный год" },
+              { value: "2024–2025", label: "2024–2025 учебный год" },
               { value: "2025–2026", label: "2025–2026 учебный год" },
             ]}
           />
@@ -101,6 +114,36 @@ export function Dashboard() {
         </Button>
       </PageHeading>
       <DemoNotice />
+      <div className="panel mb-5">
+        <div className="filter-bar">
+          <SelectField
+            label="Организация обзора"
+            value={org}
+            onChange={(v) => {
+              setOrg(v);
+              setGroup("");
+            }}
+            options={[
+              { value: "", label: "Все организации" },
+              ...schools.map((o) => ({ value: o.id, label: o.name })),
+            ]}
+          />
+          <SelectField
+            label="Класс обзора"
+            value={group}
+            onChange={setGroup}
+            options={[
+              { value: "", label: "Все классы" },
+              ...[...new Set(scope.map((r) => r.group))]
+                .sort()
+                .map((value) => ({ value, label: value })),
+            ]}
+          />
+          <span className="small-note">
+            Показатели и диаграмма · {cycle} · по одной анкете на ученика в организации
+          </span>
+        </div>
+      </div>
       <div className="metrics">
         {metrics.map((m) => (
           <article key={m.label} className="metric">
@@ -123,18 +166,51 @@ export function Dashboard() {
           </article>
         ))}
       </div>
+      {review.length > 0 && (
+        <div className="panel mb-5 p-4 flex gap-4 items-center flex-wrap">
+          <strong>На проверку · {review.length}</strong>
+          <span className="small-note">Пока не входят в категории внимания</span>
+          {review.slice(0, 4).map((r) => (
+            <Link
+              className="text-primary text-sm"
+              key={r.id}
+              to="/results/$id"
+              params={{ id: r.id }}
+            >
+              {r.code}
+            </Link>
+          ))}
+          <Link to="/results" hash="review" className="text-primary text-sm">
+            К списку анкет →
+          </Link>
+        </div>
+      )}
       <div className="dashboard-top">
         <Panel
           title="Распределение результатов"
-          subtitle="По основаниям для внимания"
+          subtitle={cycle + " · " + (group || "все классы") + " · " + data.length + " анкет"}
           action={
-            <span className="text-[10px] text-muted-foreground flex gap-1 items-center">
-              Все результаты
-              <ChevronDown size={12} />
-            </span>
+            <SelectField
+              label="Выборка диаграммы"
+              value={org}
+              onChange={(v) => {
+                setOrg(v);
+                setGroup("");
+              }}
+              options={[
+                { value: "", label: "Все организации" },
+                ...schools.map((o) => ({ value: o.id, label: o.shortName })),
+              ]}
+            />
           }
         >
-          <Distribution data={data} />
+          {data.length ? (
+            <Distribution data={data} />
+          ) : (
+            <p className="section-content">
+              Нет анкет за выбранный год. Измените фильтры или загрузите файл.
+            </p>
+          )}
         </Panel>
         <Panel
           title="Результаты по организациям"
@@ -175,13 +251,19 @@ export function Dashboard() {
                       <td>{completed}</td>
                       <td>
                         <span className="text-attention font-semibold">
-                          {rows.filter((r) => r.priority !== "none").length}
+                          {rows.filter((r) => !pending(r) && r.priority !== "none").length}
                         </span>
                       </td>
                       <td>
                         <Pill
                           value={completed === rows.length ? "done" : "processing"}
-                          label={completed === rows.length ? "Завершено" : "Обработка"}
+                          label={
+                            !rows.length
+                              ? "Нет данных"
+                              : completed === rows.length
+                                ? "Завершено"
+                                : "Обработка"
+                          }
                         />
                       </td>
                     </tr>
@@ -202,7 +284,7 @@ export function Dashboard() {
       <div className="dashboard-bottom">
         <Panel
           title="Последние действия"
-          subtitle="История импорта и обработки данных"
+          subtitle="Последние загрузки за все годы и организации"
           action={
             <Button variant="ghost" size="sm" asChild className="text-muted-foreground">
               <Link to="/import">
@@ -212,6 +294,9 @@ export function Dashboard() {
             </Button>
           }
         >
+          {!jobs.length && (
+            <p className="section-content">Загрузите файл в разделе «Импорт данных».</p>
+          )}
           {jobs.slice(0, 3).map((j) => (
             <div className="activity-item" key={j.id}>
               <span className="activity-icon">
@@ -237,6 +322,9 @@ export function Dashboard() {
           subtitle="Требуют первоочередного внимания"
           action={<span className="pill first">{first.length}</span>}
         >
+          {!first.length && (
+            <p className="section-content">В выборке нет анкет с таким приоритетом.</p>
+          )}
           {first.slice(0, 3).map((r) => (
             <Link to="/results/$id" params={{ id: r.id }} key={r.id} className="priority-item">
               <span className="avatar">

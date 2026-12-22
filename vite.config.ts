@@ -5,6 +5,9 @@ import { nitro } from "nitro/vite";
 import { defineConfig } from "vite";
 
 export default defineConfig({
+  cacheDir: process.env["VITE_SHOW_PORT"]
+    ? ".local/vite" + process.env["VITE_SHOW_PORT"]
+    : "node_modules/.vite",
   resolve: { tsconfigPaths: true },
   plugins: [
     tailwindcss(),

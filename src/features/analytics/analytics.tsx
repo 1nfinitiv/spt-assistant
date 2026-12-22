@@ -1,3 +1,4 @@
+import { latest, pending, useSchools } from "@/services/session";
 import { useState } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
 import {
@@ -21,13 +22,16 @@ import { Distribution, chartColors } from "@/components/common/charts";
 import { Button } from "@/components/ui/button";
 export function Analytics() {
   const { data: all } = useSuspenseQuery(resultsQuery);
-  const [filters, setFilters] = useState<Filters>({ cycle: "2026–2027" });
-  const data = filterResults(all, filters);
-  const ageData = ["13–14 лет", "15–16 лет", "17–18 лет"].map((age) => ({
+  const [filters, setFilters] = useState<Filters>({});
+  const organizations = useSchools();
+  const data = filterResults(latest(all), filters);
+  const ageData = [...new Set(data.map((r) => r.age))].sort().map((age) => ({
     name: age,
-    none: data.filter((r) => r.age === age && r.priority === "none").length,
-    additional: data.filter((r) => r.age === age && r.priority === "additional").length,
-    first: data.filter((r) => r.age === age && r.priority === "first").length,
+    review: data.filter((r) => r.age === age && pending(r)).length,
+    none: data.filter((r) => !pending(r) && r.age === age && r.priority === "none").length,
+    additional: data.filter((r) => !pending(r) && r.age === age && r.priority === "additional")
+      .length,
+    first: data.filter((r) => !pending(r) && r.age === age && r.priority === "first").length,
   }));
   const orgData = organizations.map((o) => ({
     name: o.shortName
@@ -36,24 +40,21 @@ export function Analytics() {
     total: data.filter((r) => r.organizationId === o.id).length,
     done: data.filter((r) => r.organizationId === o.id && r.status === "done").length,
   }));
-  const indicators = ["Принятие", "Самоконтроль", "Социальная активность"].map((name) => ({
-    name,
-    value: data.length
-      ? Math.round(
-          data.reduce(
-            (s, r) => s + (r.analysis.indicators.find((i) => i.name === name)?.value ?? 0),
-            0,
-          ) / data.length,
-        )
-      : 0,
-  }));
-  const days = Array.from({ length: 15 }, (_, i) => 10 + i);
+  const indicators = ["Тревожность", "Импульсивность", "Самоэффективность"].map((name) => {
+    const values = data
+      .filter((r) => !pending(r))
+      .flatMap((r) => r.analysis.indicators.filter((i) => i.name === name).map((i) => i.value));
+    return {
+      name,
+      value: values.length
+        ? Number((values.reduce((a, b) => a + b, 0) / values.length).toFixed(1))
+        : null,
+    };
+  });
   let cumulative = 0;
-  const dynamics = days.map((day) => {
-    cumulative += data.filter(
-      (r) => Number(r.date.slice(-2)) === day && r.status === "done",
-    ).length;
-    return { name: `${day}.11`, value: cumulative };
+  const dynamics = [...new Set(data.map((r) => r.date))].sort().map((day) => {
+    cumulative += data.filter((r) => r.date === day && r.status === "done").length;
+    return { name: day, value: cumulative };
   });
   return (
     <>
@@ -80,7 +81,7 @@ export function Analytics() {
         <div className="analytics-grid mb-6">
           <Panel
             title="Распределение результатов"
-            subtitle="Демонстрационные основания для внимания"
+            subtitle="Последняя активная попытка за каждый цикл"
           >
             <Distribution data={data} />
           </Panel>
@@ -102,6 +103,7 @@ export function Analytics() {
                     }}
                   />
                   <Legend wrapperStyle={{ fontSize: 10 }} />
+                  <Bar name="На проверку" dataKey="review" stackId="a" fill={chartColors.muted} />
                   <Bar name="Без оснований" dataKey="none" stackId="a" fill={chartColors.none} />
                   <Bar
                     name="Дополнительное"
@@ -120,10 +122,7 @@ export function Analytics() {
               </ResponsiveContainer>
             </div>
           </Panel>
-          <Panel
-            title="Распределение показателей"
-            subtitle="Средние демонстрационные значения · не официальные шкалы"
-          >
+          <Panel title="Распределение показателей" subtitle="Средние стэны · без анкет на проверке">
             <div className="chart-box">
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
@@ -133,7 +132,7 @@ export function Analytics() {
                   barSize={25}
                 >
                   <CartesianGrid stroke="var(--border)" horizontal={false} />
-                  <XAxis type="number" domain={[0, 100]} axisLine={false} tickLine={false} />
+                  <XAxis type="number" domain={[0, 10]} axisLine={false} tickLine={false} />
                   <YAxis
                     type="category"
                     dataKey="name"

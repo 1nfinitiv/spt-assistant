@@ -13,5 +13,5 @@ export const Route = createFileRoute("/results/$id")({
 });
 function Detail() {
   const { id } = Route.useParams();
-  return <ResultDetail id={id} />;
+  return <ResultDetail key={id} id={id} />;
 }

@@ -1,3 +1,5 @@
+import { pending } from "./session";
+import { settingsStore } from "./settings";
 import type { StudentResult } from "@/types";
 import { organizationName, priorityLabels } from "./mock";
 export function reportLines(type: string, data: StudentResult[]) {
@@ -5,18 +7,41 @@ export function reportLines(type: string, data: StudentResult[]) {
     "СПТ Ассистент",
     type,
     "ДЕМОНСТРАЦИОННЫЙ ОТЧЁТ",
+    "Специалист — " + settingsStore.get().name + " · " + settingsStore.get().role,
+    "На проверку — " + data.filter(pending).length,
     `Дата формирования: ${new Date().toLocaleDateString("ru-RU")}`,
     `Количество анкет: ${data.length}`,
     "Результаты не являются официальными заключениями СПТ.",
     "СПТ не является медицинским диагностическим инструментом.",
     "Окончательное решение принимает педагог-психолог.",
     "",
+    ...Object.entries(priorityLabels).map(
+      ([key, label]) =>
+        label + " — " + data.filter((r) => !pending(r) && r.priority === key).length,
+    ),
+    "",
     ...data.flatMap((r) => [
       `${r.code} · ${organizationName(r.organizationId)} · ${r.group}`,
-      priorityLabels[r.priority],
+      pending(r) ? "На проверку" : priorityLabels[r.priority],
+      "Цикл " + r.cycle + " · " + r.id,
+      r.grounds,
+      ...(r.review ? [(r.verified ? "Сверено специалистом · " : "") + r.review] : []),
       ...(type === "Индивидуальный отчёт"
-        ? r.analysis.recommendations.flatMap((rec) => [`${rec.title} (пример)`, rec.description])
+        ? r.analysis.indicators.map((i) => i.name + " — " + i.value + " · " + i.explanation)
         : []),
+      ...r.analysis.recommendations
+        .filter((rec) => !pending(r) && rec.status !== "rejected")
+        .flatMap((rec) => [
+          rec.title +
+            " · " +
+            (rec.status === "example"
+              ? "проверить"
+              : rec.status === "edited"
+                ? "отредактировано"
+                : "подтверждено"),
+          ...rec.description.split("\n"),
+          rec.source,
+        ]),
       "",
     ]),
   ];
@@ -34,7 +59,7 @@ export async function exportReport(
   type: string,
   data: StudentResult[],
 ) {
-  const name = `СПТ_демо_отчёт.${format}`;
+  const name = `СПТ_${data.length === 1 ? data[0]?.id : "выборка_" + data.length}.${format}`;
   if (format === "xlsx") {
     const XLSX = await import("xlsx");
     const wb = XLSX.utils.book_new();
@@ -46,7 +71,16 @@ export async function exportReport(
           Организация: organizationName(r.organizationId),
           Класс: r.group,
           Возраст: r.age,
-          "Приоритет (демо)": priorityLabels[r.priority],
+          Специалист: settingsStore.get().name,
+          Цикл: r.cycle,
+          Проверка: (r.verified ? "Сверено · " : "") + (r.review || ""),
+          ...Object.fromEntries(r.analysis.indicators.map((i) => ["Стэн · " + i.name, i.value])),
+          Приоритет: pending(r) ? "На проверку" : priorityLabels[r.priority],
+          Основания: r.grounds,
+          Действия: r.analysis.recommendations
+            .filter((rec) => !pending(r) && rec.status !== "rejected")
+            .map((rec) => rec.description)
+            .join("\n"),
           Примечание: "Демонстрационные значения, не официальные результаты СПТ",
         })),
       ),

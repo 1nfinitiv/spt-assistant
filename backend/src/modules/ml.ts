@@ -1,11 +1,12 @@
 export type MlPriority = "first" | "additional" | "none";
 
 export interface MlClassification {
+  review?: string;
   priority: MlPriority;
   grounds: string;
   indicators: Array<{ id: string; name: string; value: number; explanation: string }>;
   model: string;
-  source: "http" | "stub";
+  source: "http" | "stub" | "local";
 }
 
 interface ClassifyInput {
@@ -37,7 +38,8 @@ function stubClassify(input: ClassifyInput): MlClassification {
         id: "a",
         name: "Принятие",
         value: input.scores?.acceptance ?? acceptance,
-        explanation: "Значение шкалы для демонстрации классификации. Официальные пороги не применяются.",
+        explanation:
+          "Значение шкалы для демонстрации классификации. Официальные пороги не применяются.",
       },
       {
         id: "b",
@@ -55,7 +57,10 @@ function stubClassify(input: ClassifyInput): MlClassification {
   };
 }
 
-export async function classifyResult(input: ClassifyInput, serviceUrl: string): Promise<MlClassification> {
+export async function classifyResult(
+  input: ClassifyInput,
+  serviceUrl: string,
+): Promise<MlClassification> {
   if (!serviceUrl) return stubClassify(input);
   const response = await fetch(`${serviceUrl.replace(/\/$/, "")}/classify`, {
     method: "POST",

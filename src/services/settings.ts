@@ -9,8 +9,8 @@ export interface AppSettings {
   notifications: boolean[];
 }
 const defaults: AppSettings = {
-  name: "Анна Смирнова",
-  email: "psychologist@example.org",
+  name: "Специалист",
+  email: "",
   role: "Педагог-психолог",
   organization: "МБОУ «Гимназия № 12»",
   density: "compact",
@@ -18,11 +18,25 @@ const defaults: AppSettings = {
   notifications: [true, true, false],
 };
 let settings = defaults;
+if (typeof window !== "undefined") {
+  try {
+    settings = { ...defaults, ...JSON.parse(localStorage.getItem("spt-profile") || "{}") };
+  } catch {
+    settings = defaults;
+  }
+}
 const listeners = new Set<() => void>();
 export const settingsStore = {
   get: () => settings,
   update: (patch: Partial<AppSettings>) => {
     settings = { ...settings, ...patch };
+    if (typeof window !== "undefined") {
+      try {
+        window.localStorage.setItem("spt-profile", JSON.stringify(settings));
+      } catch {
+        console.warn("Настройки доступны только в текущем сеансе");
+      }
+    }
     listeners.forEach((l) => l());
   },
   subscribe: (fn: () => void) => {

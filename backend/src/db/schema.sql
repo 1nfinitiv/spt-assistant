@@ -68,3 +68,14 @@ CREATE INDEX IF NOT EXISTS spt_results_org_idx ON spt_results(organization_id);
 CREATE INDEX IF NOT EXISTS spt_results_cycle_idx ON spt_results(cycle);
 CREATE INDEX IF NOT EXISTS recommendations_result_idx ON recommendations(result_id);
 CREATE INDEX IF NOT EXISTS history_result_idx ON history_entries(result_id, occurred_at DESC);
+
+ALTER TABLE spt_results ADD COLUMN IF NOT EXISTS student_code text;
+ALTER TABLE spt_results ADD COLUMN IF NOT EXISTS fingerprint text;
+ALTER TABLE spt_results ADD COLUMN IF NOT EXISTS batch_id text;
+ALTER TABLE spt_results ADD COLUMN IF NOT EXISTS archived boolean NOT NULL DEFAULT false;
+ALTER TABLE spt_results ADD COLUMN IF NOT EXISTS verified boolean NOT NULL DEFAULT false;
+ALTER TABLE spt_results ADD COLUMN IF NOT EXISTS review_note text NOT NULL DEFAULT '';
+CREATE UNIQUE INDEX IF NOT EXISTS attempt_identity ON spt_results(organization_id,cycle,student_code,fingerprint);
+CREATE INDEX IF NOT EXISTS rec_result_idx ON recommendations(result_id);
+CREATE INDEX IF NOT EXISTS history_result_idx ON history_entries(result_id);
+CREATE INDEX IF NOT EXISTS indicator_result_idx ON spt_indicators(result_id);

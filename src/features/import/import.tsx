@@ -1,18 +1,12 @@
 import { useRef, useState } from "react";
 import { useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
-import {
-  Upload,
-  FileSpreadsheet,
-  Download,
-  CheckCircle2,
-  ArrowRight,
-  AlertCircle,
-} from "lucide-react";
+import { Upload, FileSpreadsheet, CheckCircle2, ArrowRight, AlertCircle } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
 import { api, jobsQuery, resultsQuery } from "@/services/api";
-import { validateFile, downloadTemplate, type FileValidation } from "@/services/import-file";
-import { organizations } from "@/services/mock";
+import { validateFile, type FileValidation } from "@/services/import-file";
+import { useSchools, post } from "@/services/session";
+import { useSettings } from "@/services/settings";
 import { PageHeading, DemoNotice, Panel, SelectField, Pill } from "@/components/common/shared";
 import { Button } from "@/components/ui/button";
 export function ImportPage() {
@@ -26,10 +20,30 @@ export function ImportPage() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [done, setDone] = useState(false);
-  const [organization, setOrganization] = useState("school1");
+  const organizations = useSchools();
+  const settings = useSettings();
+  const [picked, setOrganization] = useState("");
+  const organization =
+    picked || organizations.find((o) => o.name === settings.organization)?.id || "school1";
+  const [cycle, setCycle] = useState("2025–2026");
+  const [repeats, setRepeats] = useState(0);
+  const [include, setInclude] = useState(false);
+  const [message, setMessage] = useState("");
+  const reset = () => {
+    setMessage("");
+    setInclude(false);
+    setRepeats(0);
+    setDone(false);
+    setValidation(null);
+    setError("");
+  };
+  const ready = validation?.valid.filter((r) => !r["repeat"] || include) ?? [];
   const select = (f?: File) => {
-    if (!f) return;
+    if (!f || busy) return;
+    reset();
     setFile(f);
+    const y = f.name.match(/20\d{2}/)?.[0];
+    if (y && +y >= 2024 && +y <= 2027) setCycle(y + "–" + (+y + 1));
     setValidation(null);
     setError("");
     setDone(false);
@@ -39,12 +53,22 @@ export function ImportPage() {
     setBusy(true);
     setError("");
     try {
-      setValidation(
-        await validateFile(
-          file,
-          results.map((r) => r.code),
-        ),
-      );
+      reset();
+      const checked = await validateFile(file, []);
+      for (const r of checked.valid) r["cycle"] = cycle;
+      if (checked.valid.some((r) => !r["profile"]))
+        throw Error("Для CatBoost нужны шкалы. Используйте исходную выгрузку СПТ 2025.");
+      const states = await post<string[]>("spt/check", {
+        organizationId: organization,
+        rows: checked.valid,
+      });
+      setRepeats(states.filter((s) => s === "repeat").length);
+      checked.duplicates += states.filter((s) => s === "duplicate").length;
+      checked.valid = checked.valid.filter((r, i) => {
+        r["repeat"] = states[i] === "repeat";
+        return states[i] !== "duplicate";
+      });
+      setValidation(checked);
       toast.success("Проверка файла завершена");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Не удалось прочитать файл");
@@ -55,28 +79,22 @@ export function ImportPage() {
   async function process() {
     if (!file || !validation?.valid.length) return;
     setBusy(true);
-    const id = crypto.randomUUID();
+
     try {
-      await api.addJob({
-        id,
-        name: file.name,
-        date: new Date().toLocaleString("ru-RU"),
-        count: validation.valid.length,
-        status: "Обрабатывается",
-        progress: 0,
+      if (validation.valid.some((r) => !r["profile"]))
+        throw Error("Для анализа нужны баллы и стэны. Используйте выгрузку СПТ.");
+      const imported = await post<{ count: number }>("spt/import", {
+        rows: ready,
+        organizationId: organization,
+        fileName: file.name,
       });
+      setMessage("Сохранено анкет: " + imported.count + ". Дубликаты пропущены.");
       await client.invalidateQueries({ queryKey: ["jobs"] });
-      for (let n = 20; n <= 100; n += 20) {
-        await new Promise((resolve) => setTimeout(resolve, 450));
-        await api.progressJob(id, n);
-        await client.invalidateQueries({ queryKey: ["jobs"] });
-      }
-      await api.importResults(validation.valid, organization);
       await client.invalidateQueries({ queryKey: ["results"] });
       setDone(true);
-      toast.success(`Обработано ${validation.valid.length} записей. Доступны в результатах СПТ.`);
-    } catch {
-      setError("Обработка не завершена. Попробуйте ещё раз.");
+      toast.success(`Обработано ${imported.count} записей. Доступны в результатах СПТ.`);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Не удалось обработать файл");
     } finally {
       setBusy(false);
     }
@@ -86,15 +104,13 @@ export function ImportPage() {
       <PageHeading
         title="Импорт данных"
         subtitle="Загрузка, проверка и обработка результатов тестирования"
-      >
-        <Button variant="outline" onClick={downloadTemplate}>
-          <Download />
-          Скачать шаблон XLSX
-        </Button>
-      </PageHeading>
+      ></PageHeading>
       <DemoNotice />
       <div className="import-grid">
-        <Panel title="Загрузка результатов" subtitle="Демонстрационная обработка · CSV и XLSX">
+        <Panel
+          title="Загрузка результатов"
+          subtitle="Проверка данных и анализ CatBoost · CSV и XLSX"
+        >
           <div className="section-content">
             <div
               className={`drop-zone ${drag ? "dragging" : ""}`}
@@ -135,10 +151,61 @@ export function ImportPage() {
               <SelectField
                 label="Организация для импорта"
                 value={organization}
-                onChange={setOrganization}
+                onChange={(v) => {
+                  if (!busy) {
+                    setOrganization(v);
+                    reset();
+                  }
+                }}
                 options={organizations.map((o) => ({ value: o.id, label: o.name }))}
               />
             </div>
+            <div className="mt-4">
+              <SelectField
+                label="Учебный год импорта"
+                value={cycle}
+                onChange={(v) => {
+                  if (!busy) {
+                    setCycle(v);
+                    reset();
+                  }
+                }}
+                options={["2024–2025", "2025–2026", "2026–2027", "2027–2028"].map((value) => ({
+                  value,
+                  label: value + " учебный год",
+                }))}
+              />
+            </div>
+            {validation && !done && (
+              <div className="mt-4 text-sm">
+                {validation.duplicates > 0 && (
+                  <p>
+                    Пропущено дубликатов: {validation.duplicates}. Проверьте раздел «Результаты
+                    СПТ», в том числе историю и архив. Для нового анализа откройте существующую
+                    карточку.
+                  </p>
+                )}
+                {repeats > 0 && (
+                  <label className="block my-3">
+                    <input
+                      type="checkbox"
+                      checked={include}
+                      disabled={busy}
+                      onChange={(e) => setInclude(e.target.checked)}
+                    />{" "}
+                    Сохранить изменённые анкеты как новые попытки ({repeats}). В сводке останется
+                    последняя попытка каждого ученика. Коды:{" "}
+                    {validation.valid
+                      .filter((r) => r["repeat"])
+                      .slice(0, 8)
+                      .map((r) => String(r["Код учащегося"]))
+                      .join(", ")}
+                  </label>
+                )}
+                <strong>К загрузке: {ready.length}</strong>
+              </div>
+            )}
+            {message && <p className="mt-3 text-success">{message}</p>}
             {error && (
               <p className="text-error mt-4 flex items-center gap-2" role="alert">
                 <AlertCircle size={15} />
@@ -149,18 +216,18 @@ export function ImportPage() {
               <Button variant="outline" disabled={!file || busy || done} onClick={check}>
                 {busy && !validation ? "Проверяется…" : "Проверить файл"}
               </Button>
-              <Button disabled={!validation?.valid.length || busy || done} onClick={process}>
+              <Button disabled={!ready.length || busy || done} onClick={process}>
                 {busy && validation ? "Обрабатывается…" : "Начать обработку"}
                 <ArrowRight />
               </Button>
-              {done && (
+              {done || validation?.duplicates ? (
                 <Button variant="outline" asChild>
                   <Link to="/results">
                     <CheckCircle2 />
                     Просмотреть результаты
                   </Link>
                 </Button>
-              )}
+              ) : null}
             </div>
           </div>
         </Panel>
@@ -204,13 +271,15 @@ export function ImportPage() {
               </>
             ) : (
               <>
-                <p className="small-note">Обязательная колонка: «Код учащегося».</p>
+                <p className="small-note">Выгрузка СПТ 2025 · все листы</p>
                 <p className="small-note mt-4">
-                  Дополнительные поля: класс / группа, возрастная категория. Используйте только
+                  Нужны код, форма, возраст, пол, класс, категория ОВЗ, баллы и стэны. Группа риска
+                  необязательна. Проверьте год и организацию перед импортом. Используйте только
                   обезличенные данные.
                 </p>
                 <div className="bg-accent rounded-lg p-4 mt-6 text-primary text-xs leading-relaxed">
-                  Файлы проверяются в вашем браузере. Официальный анализ СПТ не выполняется.
+                  CatBoost строит независимый прогноз по признакам анкеты. Приоритет
+                  предварительный. Для показа используйте вымышленные анкеты.
                 </div>
               </>
             )}
@@ -223,7 +292,14 @@ export function ImportPage() {
             <table className="data-table">
               <thead>
                 <tr>
-                  {Object.keys(validation.rows[0] ?? {}).map((k) => (
+                  {[
+                    "Код учащегося",
+                    "Класс / группа",
+                    "Возрастная категория",
+                    "Форма",
+                    "Шкала коррекции",
+                    "Группа из файла",
+                  ].map((k) => (
                     <th key={k}>{k}</th>
                   ))}
                 </tr>
@@ -231,8 +307,15 @@ export function ImportPage() {
               <tbody>
                 {validation.rows.slice(0, 5).map((r, i) => (
                   <tr key={i}>
-                    {Object.values(r).map((v, j) => (
-                      <td key={j}>{String(v)}</td>
+                    {[
+                      r["Код учащегося"],
+                      r["Класс / группа"],
+                      r["Возрастная категория"],
+                      (r["profile"] as unknown[])?.[0],
+                      (r["profile"] as unknown[])?.[21],
+                      r["level"],
+                    ].map((v, j) => (
+                      <td key={j}>{v == null || v === "" ? "—" : String(v)}</td>
                     ))}
                   </tr>
                 ))}
