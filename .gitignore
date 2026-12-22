@@ -1,1 +1,8 @@
+__pycache__/
+*.py[cod]
+*.pkl
 
+catboost_info/
+artifacts/attention_cards.jsonl
+artifacts/cohort_summary.json
+artifacts/test_proba.npy
