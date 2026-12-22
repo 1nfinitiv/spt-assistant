@@ -1,156 +1,205 @@
+from __future__ import annotations
+import os
+import json
+import time
 from pathlib import Path
 from typing import Any
-import json
+
 import numpy as np
 import pandas as pd
 from catboost import CatBoostClassifier, Pool
 
-MODEL_PATH = Path("catboost_spt_priority.cbm")
-INPUT_DATA_PATH = Path("spt_synthetic_dataset_10000.csv")
+from spt_loader import (
+    PROTECTIVE_BASE_SCALES,
+    RISK_BASE_SCALES,
+    RISK_LEVEL_LABELS,
+    compute_hidden_risk_flags,
+    prepare_features,
+)
+DEFAULT_CACHE_PATH = Path(r"C:\Users\Karina\spt_cache\spt_24sheets_clean.pkl")
+CACHE_PATH = Path(os.getenv("SPT_CACHE_PATH", str(DEFAULT_CACHE_PATH)))
+OUT_DIR = Path(__file__).resolve().parent.parent / "artifacts"
+MODEL_PATH = OUT_DIR / "catboost_spt_v1.cbm"
+META_PATH = OUT_DIR / "model_meta.json"
+SUMMARY_PATH = OUT_DIR / "cohort_summary.json"
+CARDS_PATH = OUT_DIR / "attention_cards.jsonl"
 
-# Те же колонки утечки и целевые метки, которые исключались при обучении
-DROP_COLS = {
-    "record_id",
-    "ИРП",
-    "КВЕРИПО",
-    "formal_risk_group",
-    "hidden_signal_flag",
-    "target_priority",
-    "target_needs_attention",
-}
 
-CAT_COLS = ["org_code", "class_code", "gender"]
-
-# Разделение шкал ЕМ СПТ для аналитики и объяснений
-RISK_SCALES = ["ПВГ", "ППЗ", "ПАУ", "ПР", "ПВ", "ПН", "ФР", "ТР", "ИМ", "СЛ", "АГ"]
-PROTECTIVE_SCALES = ["ПО", "ПНД", "СП", "СА", "ФУ", "АН", "ДО", "СК"]
-
-PRIORITY_LABELS = {
-    0: "routine_low_risk",
-    1: "hidden_signal_low_risk",
-    2: "high_risk",
-    3: "critical_risk",
-}
+def _to_python_scalar(val: Any) -> Any:
+    if pd.isna(val):
+        return None
+    if isinstance(val, (np.integer,)):
+        return int(val)
+    if isinstance(val, (np.floating,)):
+        return round(float(val), 4)
+    return val
 
 
 def build_llm_payloads(
     df: pd.DataFrame,
     model: CatBoostClassifier,
+    expected_feature_cols: list[str] | None = None,
     top_k_drivers: int = 4,
+    include_shap: bool = True,
+    shap_batch_size: int = 5000,
+    max_cards: int | None = None,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     """
-    Выполняет инференс CatBoost по таблице анкет и возвращает в памяти:
-    1) список индивидуальных JSON-словарей для анкет из зоны внимания (predicted_priority > 0);
-    2) один сводный JSON-словарь по всей выборке.
+    Выполняет инференс CatBoost по таблице анкет СПТ и формирует:
+    1) список карточек для LLM (predicted_risk > 0);
+    2) сводный JSON по выборке.
     """
-    feature_cols = [c for c in df.columns if c not in DROP_COLS]
-    X = df[feature_cols].copy()
+    t0 = time.perf_counter()
+    work_df = df.reset_index(drop=True)
+    X, feature_cols, cat_cols = prepare_features(work_df)
 
-    present_cat_cols = [c for c in CAT_COLS if c in X.columns]
-    for col in present_cat_cols:
-        X[col] = X[col].astype(str)
+    if expected_feature_cols:
+        for col in expected_feature_cols:
+            if col not in X.columns:
+                X[col] = np.nan
+        X = X[expected_feature_cols]
+        feature_cols = expected_feature_cols
+        cat_cols = [c for c in cat_cols if c in feature_cols]
 
-    pool = Pool(X, cat_features=present_cat_cols)
-
-    preds = model.predict(pool).flatten().astype(int)
+    pool = Pool(X, cat_features=cat_cols)
+    preds = model.predict(pool).reshape(-1).astype(int)
     probs = model.predict_proba(pool)
 
-    # Локальные SHAP-значения: форма (n_samples, n_classes, n_features + 1)
-    shap_values = model.get_feature_importance(pool, type="ShapValues")
+    hidden_flags, hidden_reasons = compute_hidden_risk_flags(work_df)
+
+    risk_idx = np.flatnonzero(preds > 0)
+    if max_cards is not None:
+        risk_idx = risk_idx[:max_cards]
+
+    # Считаем SHAP только для анкет из зоны риска и батчами
+    shap_by_idx: dict[int, np.ndarray] = {}
+    shap_sec = 0.0
+    if include_shap and len(risk_idx) > 0:
+        t_shap = time.perf_counter()
+        for start in range(0, len(risk_idx), shap_batch_size):
+            batch_idx = risk_idx[start : start + shap_batch_size]
+            batch_pool = Pool(X.iloc[batch_idx], cat_features=cat_cols)
+            batch_shap = model.get_feature_importance(batch_pool, type="ShapValues")
+            for local_i, orig_idx in enumerate(batch_idx):
+                shap_by_idx[int(orig_idx)] = batch_shap[local_i]
+        shap_sec = round(time.perf_counter() - t_shap, 2)
+
+    risk_sten_cols = [f"{c}_sten" for c in RISK_BASE_SCALES if f"{c}_sten" in work_df.columns]
+    prot_sten_cols = [f"{c}_sten" for c in PROTECTIVE_BASE_SCALES if f"{c}_sten" in work_df.columns]
 
     student_payloads: list[dict[str, Any]] = []
 
-    for idx in range(len(df)):
+    for idx in risk_idx:
+        idx = int(idx)
         pred_class = int(preds[idx])
-        if pred_class == 0:
-            continue  # Анкеты без риска и скрытых сигналов в карточки для LLM не отправляем
+        row = work_df.iloc[idx]
 
-        row = df.iloc[idx]
         class_probs = {
-            f"class_{c}": round(float(probs[idx, c]), 4)
+            f"{c}_{RISK_LEVEL_LABELS[c]}": round(float(probs[idx, c]), 4)
             for c in range(probs.shape[1])
         }
 
-        # Вклад каждого признака именно в предсказанный класс (без последнего столбца bias)
-        row_shap = shap_values[idx, pred_class, :-1]
-        driver_indices = np.argsort(np.abs(row_shap))[::-1][:top_k_drivers]
+        top_drivers: list[dict[str, Any]] = []
+        if idx in shap_by_idx:
+            row_shap = shap_by_idx[idx][pred_class, :-1]
+            driver_indices = np.argsort(np.abs(row_shap))[::-1][:top_k_drivers]
+            for f_idx in driver_indices:
+                feat_name = feature_cols[f_idx]
+                top_drivers.append({
+                    "feature": feat_name,
+                    "value": _to_python_scalar(row[feat_name]),
+                    "shap_contribution": round(float(row_shap[f_idx]), 4),
+                })
 
-        top_drivers = []
-        for f_idx in driver_indices:
-            feat_name = feature_cols[f_idx]
-            feat_val = row[feat_name]
-            if isinstance(feat_val, (np.integer, np.floating)):
-                feat_val = feat_val.item()
-
-            top_drivers.append({
-                "feature": feat_name,
-                "value": feat_val,
-                "shap_contribution": round(float(row_shap[f_idx]), 4),
-            })
-
-        scale_values = {
-            col: int(row[col])
-            for col in (RISK_SCALES + PROTECTIVE_SCALES)
-            if col in df.columns and pd.notna(row[col])
+        scales_sten = {
+            col: _to_python_scalar(row[col])
+            for col in (risk_sten_cols + prot_sten_cols)
+            if pd.notna(row[col])
         }
 
+        source_form = str(row["source_form"]) if "source_form" in work_df.columns else None
+        missing_sten_share = (
+            round(float(work_df.loc[idx, risk_sten_cols + prot_sten_cols].isna().mean()), 4)
+            if (risk_sten_cols + prot_sten_cols)
+            else 0.0
+        )
+
+        p_pred = float(probs[idx, pred_class])
+        needs_manual_review = bool(
+            pred_class == 2
+            or p_pred < 0.70
+            or (source_form == "А-130" and missing_sten_share > 0.20)
+        )
+
         student_card = {
-            "record_id": str(row["record_id"]) if "record_id" in df.columns else f"row_{idx}",
-            "demographics": {
-                "year": int(row["year"]) if "year" in df.columns else None,
-                "org_code": str(row["org_code"]) if "org_code" in df.columns else None,
-                "class_code": str(row["class_code"]) if "class_code" in df.columns else None,
-                "gender": str(row["gender"]) if "gender" in df.columns else None,
-                "age": int(row["age"]) if "age" in df.columns else None,
+            "record_index": idx,
+            "context": {
+                "source_form": source_form,
+                "source_ovz": str(row["source_ovz"]) if "source_ovz" in work_df.columns else None,
+                "form": _to_python_scalar(row["Форма тестирования"]) if "Форма тестирования" in work_df.columns else None,
+                "gender": _to_python_scalar(row["Пол"]) if "Пол" in work_df.columns else None,
+                "class_group": _to_python_scalar(row["Класс/Группа"]) if "Класс/Группа" in work_df.columns else None,
+                "age": _to_python_scalar(row["Возраст"]) if "Возраст" in work_df.columns else None,
+                "missing_sten_share": missing_sten_share,
             },
             "ml_assessment": {
-                "predicted_priority": pred_class,
-                "priority_label": PRIORITY_LABELS.get(pred_class, "unknown"),
-                "is_hidden_signal_candidate": pred_class == 1,
+                "predicted_risk": pred_class,
+                "risk_label": RISK_LEVEL_LABELS.get(pred_class, "unknown"),
                 "probabilities": class_probs,
+                "needs_manual_review": needs_manual_review,
                 "top_drivers": top_drivers,
             },
-            "scales": scale_values,
+            "validity_check": {
+                "status": "uncalibrated_debug",
+                "hidden_risk_flag": int(hidden_flags[idx]),
+                "reasons": hidden_reasons[idx],
+            },
+            "scales_sten": scales_sten,
         }
         student_payloads.append(student_card)
 
-    # Сводный JSON по всей выборке
-    total_records = len(df)
-    needs_attention_count = int((preds > 0).sum())
+    total_records = len(work_df)
+    attention_count = int((preds > 0).sum())
 
-    priority_distribution = {
+    risk_distribution = {
         f"{cls}_{label}": int((preds == cls).sum())
-        for cls, label in PRIORITY_LABELS.items()
+        for cls, label in RISK_LEVEL_LABELS.items()
     }
 
     elevated_risk_scales = []
-    for col in RISK_SCALES:
-        if col in df.columns:
+    for col in risk_sten_cols:
+        s = pd.to_numeric(work_df[col], errors="coerce")
+        if s.notna().any():
             elevated_risk_scales.append({
                 "feature": col,
-                "mean": round(float(df[col].mean()), 2),
-                "high_share_ge_8": round(float((df[col] >= 8).mean()), 4),
+                "mean": round(float(s.mean()), 2),
+                "high_share_ge_8": round(float((s >= 8).mean()), 4),
             })
     elevated_risk_scales.sort(key=lambda x: x["high_share_ge_8"], reverse=True)
 
     lowest_protective_scales = []
-    for col in PROTECTIVE_SCALES:
-        if col in df.columns:
+    for col in prot_sten_cols:
+        s = pd.to_numeric(work_df[col], errors="coerce")
+        if s.notna().any():
             lowest_protective_scales.append({
                 "feature": col,
-                "mean": round(float(df[col].mean()), 2),
-                "low_share_le_3": round(float((df[col] <= 3).mean()), 4),
+                "mean": round(float(s.mean()), 2),
+                "low_share_le_3": round(float((s <= 3).mean()), 4),
             })
     lowest_protective_scales.sort(key=lambda x: x["low_share_le_3"], reverse=True)
 
     cohort_summary_payload: dict[str, Any] = {
         "scope": {
             "total_records": total_records,
-            "needs_attention_count": needs_attention_count,
-            "needs_attention_share": round(needs_attention_count / total_records, 4) if total_records else 0.0,
-            "hidden_signals_count": int((preds == 1).sum()),
+            "attention_count": attention_count,
+            "attention_share": round(attention_count / total_records, 4) if total_records else 0.0,
+            "extreme_high_risk_count": int((preds == 2).sum()),
+            "uncalibrated_hidden_flag_share": round(float(hidden_flags.mean()), 4) if total_records else 0.0,
+            "shap_rows_computed": int(len(shap_by_idx)),
+            "shap_seconds": shap_sec,
+            "total_seconds": round(time.perf_counter() - t0, 2),
         },
-        "priority_distribution": priority_distribution,
+        "risk_distribution": risk_distribution,
         "scales_summary": {
             "top_elevated_risk_scales": elevated_risk_scales[:5],
             "lowest_protective_scales": lowest_protective_scales[:5],
@@ -160,27 +209,54 @@ def build_llm_payloads(
     return student_payloads, cohort_summary_payload
 
 
+def save_outputs(cards: list[dict[str, Any]], summary: dict[str, Any]) -> None:
+    OUT_DIR.mkdir(parents=True, exist_ok=True)
+    SUMMARY_PATH.write_text(
+        json.dumps(summary, ensure_ascii=False, indent=2),
+        encoding="utf-8",
+    )
+    with CARDS_PATH.open("w", encoding="utf-8") as f:
+        for card in cards:
+            f.write(json.dumps(card, ensure_ascii=False) + "\n")
+
+
 def main() -> None:
     if not MODEL_PATH.exists():
-        raise FileNotFoundError(f"Не найдена модель: {MODEL_PATH.resolve()}")
-    if not INPUT_DATA_PATH.exists():
-        raise FileNotFoundError(f"Не найден датасет: {INPUT_DATA_PATH.resolve()}")
+        raise FileNotFoundError(f"Не найдена модель: {MODEL_PATH}")
+    if not CACHE_PATH.exists():
+        raise FileNotFoundError(f"Не найден кэш: {CACHE_PATH}")
+
+    expected_cols = None
+    if META_PATH.exists():
+        meta = json.loads(META_PATH.read_text(encoding="utf-8"))
+        expected_cols = meta.get("feature_cols")
 
     model = CatBoostClassifier()
-    model.load_model(MODEL_PATH)
+    model.load_model(str(MODEL_PATH))
 
-    df = pd.read_csv(INPUT_DATA_PATH)
-    student_payloads, cohort_summary_payload = build_llm_payloads(df, model)
+    df = pd.read_pickle(CACHE_PATH)
+    # 1. Для замера времени и проверки формата сначала можно взять срез:
+    # target_df = df.sample(5000, random_state=42)
+    # 2. Для полной выгрузки подставить весь df:
+    target_df = df
 
-    print(f"Всего анкет обработано: {len(df)}")
-    print(f"Отобрано карточек для LLM (priority > 0): {len(student_payloads)}")
+    student_payloads, cohort_summary = build_llm_payloads(
+        target_df,
+        model,
+        expected_feature_cols=expected_cols,
+        include_shap=True,
+        shap_batch_size=5000,
+        max_cards=None,
+    )
 
-    print("\n=== Пример 1-й индивидуальной JSON-карточки (в памяти) ===")
-    if student_payloads:
-        print(json.dumps(student_payloads[0], ensure_ascii=False, indent=2))
+    save_outputs(student_payloads, cohort_summary)
 
-    print("\n=== Сводный JSON по выборке (в памяти) ===")
-    print(json.dumps(cohort_summary_payload, ensure_ascii=False, indent=2))
+    print(f"Сохранено карточек: {len(student_payloads)} -> {CARDS_PATH}")
+    print(f"Сохранена сводка -> {SUMMARY_PATH}")
+    print(
+        f"Время: total={cohort_summary['scope']['total_seconds']}s, "
+        f"shap={cohort_summary['scope']['shap_seconds']}s"
+    )
 
 
 if __name__ == "__main__":
