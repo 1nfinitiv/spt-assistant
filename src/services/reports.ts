@@ -241,7 +241,7 @@ export async function exportReport(
       Packer,
       Paragraph,
       TextRun,
-      Header,
+      Footer,
       PageNumber,
       AlignmentType,
       convertMillimetersToTwip: mm,
@@ -253,12 +253,12 @@ export async function exportReport(
             titlePage: true,
             page: {
               size: { width: mm(210), height: mm(297) },
-              margin: { left: mm(20), right: mm(10), top: mm(20), bottom: mm(20), header: mm(10) },
+              margin: { left: mm(20), right: mm(10), top: mm(20), bottom: mm(20), footer: mm(10) },
             },
           },
-          headers: {
-            first: new Header({ children: [new Paragraph("")] }),
-            default: new Header({
+          footers: {
+            first: new Footer({ children: [new Paragraph("")] }),
+            default: new Footer({
               children: [
                 new Paragraph({
                   alignment: AlignmentType.CENTER,
@@ -331,7 +331,11 @@ export async function exportReport(
     ctx!.textBaseline = "top";
     ctx!.font = font(12);
     ctx!.textAlign = "center";
-    if (page > 1) ctx!.fillText(String(page), canvas.width / 2, 10 * mm);
+    if (page > 1) {
+      ctx!.textBaseline = "bottom";
+      ctx!.fillText(String(page), canvas.width / 2, canvas.height - 10 * mm);
+      ctx!.textBaseline = "top";
+    }
     y = 20 * mm;
   }
   startPage();
