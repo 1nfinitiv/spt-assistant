@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { resultsQuery, jobsQuery } from "@/services/api";
-import { latest, pending } from "@/services/session";
+import { latest } from "@/services/session";
 import { useState, type ReactNode } from "react";
 import { Link } from "@tanstack/react-router";
 import {
@@ -37,8 +37,8 @@ export function AppLayout({ children }: { children: ReactNode }) {
     return typeof window !== "undefined";
   }
   const active = latest(all);
-  const review = active.filter(pending).length;
-  const first = active.filter((r) => !pending(r) && r.priority === "first").length;
+  const review = active.filter((r) => r.priority === "additional").length;
+  const first = active.filter((r) => r.priority === "first").length;
   const [open, setOpen] = useState(false);
   const [notifications, setNotifications] = useState(false);
   const [help, setHelp] = useState(false);
@@ -175,7 +175,7 @@ export function AppLayout({ children }: { children: ReactNode }) {
                 <p className="small-note mt-3">Первоочередное внимание · {first}</p>
               )}
               {settings.notifications[2] && (
-                <p className="small-note mt-3">На проверку · {review}</p>
+                <p className="small-note mt-3">Дополнительное внимание · {review}</p>
               )}
               <Link
                 to="/results"

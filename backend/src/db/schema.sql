@@ -79,3 +79,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS attempt_identity ON spt_results(organization_i
 CREATE INDEX IF NOT EXISTS rec_result_idx ON recommendations(result_id);
 CREATE INDEX IF NOT EXISTS history_result_idx ON history_entries(result_id);
 CREATE INDEX IF NOT EXISTS indicator_result_idx ON spt_indicators(result_id);
+
+ALTER TABLE spt_results ADD COLUMN IF NOT EXISTS work_state text NOT NULL DEFAULT 'Не рассмотрено';
+CREATE TABLE IF NOT EXISTS class_settings (
+ organization_id text REFERENCES organizations(id), cycle text, original text, label text NOT NULL,
+ hidden boolean NOT NULL DEFAULT false, PRIMARY KEY(organization_id,cycle,original)
+);
+CREATE OR REPLACE VIEW visible_results AS
+SELECT r.*,coalesce(cs.label,r.group_name) AS display_name,coalesce(cs.hidden,false) AS class_hidden
+FROM spt_results r LEFT JOIN class_settings cs
+ON r.organization_id=cs.organization_id AND r.cycle=cs.cycle AND r.group_name=cs.original;

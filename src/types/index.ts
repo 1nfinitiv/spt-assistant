@@ -30,6 +30,9 @@ export interface AnalysisResult {
   history: HistoryEntry[];
 }
 export interface StudentResult {
+  workState?: string;
+  originalGroup?: string;
+  classArchived?: boolean;
   review?: string;
   verified?: boolean;
   archived?: boolean;

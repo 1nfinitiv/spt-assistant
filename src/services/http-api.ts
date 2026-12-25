@@ -26,15 +26,11 @@ export async function request<T>(path: string, init?: RequestInit): Promise<T> {
 export const httpApi: typeof mock = {
   getResults: async () => {
     const [list, schools] = await Promise.all([
-      request<StudentResult[]>("/api/spt/results"),
+      request<StudentResult[]>("/api/spt/results?compact=1"),
       request<typeof organizations>("/api/organizations"),
     ]);
     if (typeof window !== "undefined") organizations.splice(0, organizations.length, ...schools);
-    return list.map((r) =>
-      /^1[АБ]$/.test(r.group) && r.grounds.includes("С-170")
-        ? { ...r, group: "Группа " + r.group }
-        : r,
-    );
+    return list;
   },
   getJobs: () => request<ImportJob[]>("/api/spt/jobs"),
   updateRecommendation: async (
@@ -52,7 +48,7 @@ export const httpApi: typeof mock = {
         body: JSON.stringify({ status, description, comment, user }),
       },
     );
-    return request<StudentResult[]>("/api/spt/results");
+    return request<StudentResult[]>("/api/spt/results?compact=1");
   },
   addComment: async (id, comment, user = "Специалист") => {
     await request(`/api/spt/results/${encodeURIComponent(id)}/comments`, {

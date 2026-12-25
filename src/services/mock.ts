@@ -16,7 +16,7 @@ export const statusLabels = {
   pending: "Ожидает обработки",
 };
 export const recommendationLabels = {
-  example: "Пример рекомендации",
+  example: "Черновик",
   confirmed: "Подтверждена специалистом",
   rejected: "Отклонена",
   edited: "Отредактирована",

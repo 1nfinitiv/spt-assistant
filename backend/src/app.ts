@@ -3,6 +3,8 @@ import cors from "cors";
 import { config } from "./config.ts";
 import {
   generateDraft,
+  classSettings,
+  workState,
   addComment,
   addJob,
   analyzeResult,
@@ -27,6 +29,12 @@ export function createApp() {
 
   app.post("/api/spt/results/:id/draft", async (req, res) => {
     res.json(await generateDraft(String(req.params.id), String(req.body?.extra || "")));
+  });
+  app.post("/api/spt/group", async (req, res) => {
+    res.json(await classSettings(req.body));
+  });
+  app.post("/api/spt/work", async (req, res) => {
+    res.json(await workState(req.body.id, req.body.state, req.body.user));
   });
   app.get("/health", (_req, res) => {
     res.json({ ok: true, service: "spt-backend" });

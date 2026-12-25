@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { latest, pending } from "@/services/session";
+import { latest } from "@/services/session";
 import { createResult } from "@/services/mock";
 import { checkStens } from "../../backend/src/modules/normcheck";
 describe("СПТ · попытки и нормативы", () => {
@@ -12,10 +12,9 @@ describe("СПТ · попытки и нормативы", () => {
       latest([a, { ...older, cycle: "2000–2001" }, { ...older, organizationId: "org" }]),
     ).toHaveLength(3);
   });
-  it("снимает флаг только после сверки", () => {
-    const r = { ...createResult(2), review: "38" };
-    expect(pending(r)).toBe(true);
-    expect(pending({ ...r, verified: true })).toBe(false);
+  it("архив класса не возвращает предыдущую попытку", () => {
+    const a = createResult(1);
+    expect(latest([{ ...a, classArchived: true }, a])).toEqual([]);
   });
   it("отличает нормы формы А для слуха и общие нормы и пропускает требующие коррекции баллы", () => {
     const x = Array(38).fill(null);
@@ -65,4 +64,13 @@ it("не принимает 1А как школьный класс и отлич
   );
   expect(parsed.errors).toBe(1);
   expect(parsed.valid.map((r) => r["Код учащегося"])).toEqual(["b", "c"]);
+});
+
+import { reportLines } from "@/services/reports";
+it("в сводном отчёте нет кодов учеников", () => {
+  const a = createResult(1);
+  const text = reportLines("Отчёт по выборке", [a]).join(" ");
+  expect(text).not.toContain(a.code);
+  expect(text).toContain("Приоритет работы");
+  expect(reportLines("Индивидуальный отчёт", [a]).join(" ")).toContain(a.code);
 });

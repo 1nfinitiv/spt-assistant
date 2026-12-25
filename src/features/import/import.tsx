@@ -3,15 +3,15 @@ import { useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
 import { Upload, FileSpreadsheet, CheckCircle2, ArrowRight, AlertCircle } from "lucide-react";
 import { Link } from "@tanstack/react-router";
 import { toast } from "sonner";
-import { api, jobsQuery, resultsQuery } from "@/services/api";
+import { jobsQuery } from "@/services/api";
 import { validateFile, type FileValidation } from "@/services/import-file";
-import { useSchools, post } from "@/services/session";
+import { useSchools, post, showImport } from "@/services/session";
 import { useSettings } from "@/services/settings";
 import { PageHeading, DemoNotice, Panel, SelectField, Pill } from "@/components/common/shared";
 import { Button } from "@/components/ui/button";
 export function ImportPage() {
   const { data: jobs } = useSuspenseQuery(jobsQuery);
-  const { data: results } = useSuspenseQuery(resultsQuery);
+
   const client = useQueryClient();
   const input = useRef<HTMLInputElement>(null);
   const [file, setFile] = useState<File | null>(null);
@@ -19,6 +19,7 @@ export function ImportPage() {
   const [drag, setDrag] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
+  const [justImported, setImported] = useState("");
   const [done, setDone] = useState(false);
   const organizations = useSchools();
   const settings = useSettings();
@@ -43,7 +44,8 @@ export function ImportPage() {
     reset();
     setFile(f);
     const y = f.name.match(/20\d{2}/)?.[0];
-    if (y && +y >= 2024 && +y <= 2027) setCycle(y + "–" + (+y + 1));
+    if (y && +y >= 2024 && +y <= Math.max(2027, new Date().getFullYear() + 1))
+      setCycle(y + "–" + (+y + 1));
     setValidation(null);
     setError("");
     setDone(false);
@@ -57,7 +59,13 @@ export function ImportPage() {
       const checked = await validateFile(file, []);
       for (const r of checked.valid) r["cycle"] = cycle;
       if (checked.valid.some((r) => !r["profile"]))
-        throw Error("Для CatBoost нужны шкалы. Используйте исходную выгрузку СПТ 2025.");
+        throw Error("Для анализа нужны шкалы. Используйте исходную выгрузку СПТ 2025.");
+      if (checked.valid.length > 10000)
+        throw Error(
+          "Найдено " +
+            checked.valid.length +
+            " анкет. Разделите файл на части по 10 000 анкет или меньше.",
+        );
       const states = await post<string[]>("spt/check", {
         organizationId: organization,
         rows: checked.valid,
@@ -83,7 +91,7 @@ export function ImportPage() {
     try {
       if (validation.valid.some((r) => !r["profile"]))
         throw Error("Для анализа нужны баллы и стэны. Используйте выгрузку СПТ.");
-      const imported = await post<{ count: number }>("spt/import", {
+      const imported = await post<{ count: number; batchId: string }>("spt/import", {
         rows: ready,
         organizationId: organization,
         fileName: file.name,
@@ -91,6 +99,7 @@ export function ImportPage() {
       setMessage("Сохранено анкет: " + imported.count + ". Дубликаты пропущены.");
       await client.invalidateQueries({ queryKey: ["jobs"] });
       await client.invalidateQueries({ queryKey: ["results"] });
+      setImported(imported.batchId);
       setDone(true);
       toast.success(`Обработано ${imported.count} записей. Доступны в результатах СПТ.`);
     } catch (e) {
@@ -107,10 +116,7 @@ export function ImportPage() {
       ></PageHeading>
       <DemoNotice />
       <div className="import-grid">
-        <Panel
-          title="Загрузка результатов"
-          subtitle="Проверка данных и анализ CatBoost · CSV и XLSX"
-        >
+        <Panel title="Загрузка результатов" subtitle="Проверка данных и анализ шкал · CSV и XLSX">
           <div className="section-content">
             <div
               className={`drop-zone ${drag ? "dragging" : ""}`}
@@ -170,7 +176,10 @@ export function ImportPage() {
                     reset();
                   }
                 }}
-                options={["2024–2025", "2025–2026", "2026–2027", "2027–2028"].map((value) => ({
+                options={Array.from(
+                  { length: Math.max(4, new Date().getFullYear() - 2022) },
+                  (_, i) => 2024 + i + "–" + (2025 + i),
+                ).map((value) => ({
                   value,
                   label: value + " учебный год",
                 }))}
@@ -222,7 +231,7 @@ export function ImportPage() {
               </Button>
               {done || validation?.duplicates ? (
                 <Button variant="outline" asChild>
-                  <Link to="/results">
+                  <Link to="/results" onClick={() => showImport(justImported)}>
                     <CheckCircle2 />
                     Просмотреть результаты
                   </Link>
@@ -271,15 +280,16 @@ export function ImportPage() {
               </>
             ) : (
               <>
-                <p className="small-note">Выгрузка СПТ 2025 · все листы</p>
+                <p className="small-note">Выгрузка СПТ · все листы</p>
                 <p className="small-note mt-4">
                   Нужны код, форма, возраст, пол, класс, категория ОВЗ, баллы и стэны. Группа риска
                   необязательна. Проверьте год и организацию перед импортом. Используйте только
                   обезличенные данные.
                 </p>
                 <div className="bg-accent rounded-lg p-4 mt-6 text-primary text-xs leading-relaxed">
-                  CatBoost строит независимый прогноз по признакам анкеты. Приоритет
-                  предварительный. Для показа используйте вымышленные анкеты.
+                  Используются готовые стэны без повторной коррекции. При отсутствии группы риска
+                  формируется предварительная оценка. Классы появятся автоматически. До 10 000 анкет
+                  за импорт.
                 </div>
               </>
             )}
@@ -365,7 +375,7 @@ export function ImportPage() {
                     </td>
                     <td>
                       <Button variant="ghost" size="sm" asChild>
-                        <Link to="/results">
+                        <Link to="/results" onClick={() => showImport(j.id)}>
                           Результаты
                           <ArrowRight />
                         </Link>

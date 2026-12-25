@@ -1,3 +1,6 @@
+import { clearGroups } from "@/services/session";
+import { useSuspenseQuery } from "@tanstack/react-query";
+import { resultsQuery } from "@/services/api";
 import { useSchools, post } from "@/services/session";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -113,6 +116,13 @@ export function SettingsPage() {
                 >
                   Добавить и выбрать
                 </Button>
+                <Classes
+                  org={
+                    schools.find((o) => o.name === settings.organization)?.id ||
+                    schools[0]?.id ||
+                    ""
+                  }
+                />
               </>
             )}
             {section === "Профиль пользователя" && (
@@ -206,7 +216,7 @@ export function SettingsPage() {
                 {[
                   "Завершение обработки файла",
                   "Результаты, требующие внимания",
-                  "Анкеты на проверку",
+                  "Дополнительное внимание",
                 ].map((name, i) => (
                   <div key={name} className="settings-line">
                     <div>
@@ -248,12 +258,14 @@ export function SettingsPage() {
                   социально-психологического тестирования.
                 </p>
                 <p className="small-note mt-4">
-                  Все данные демонстрационные. СПТ не устанавливает факт употребления наркотических
-                  веществ и не является медицинским диагностическим инструментом.
+                  СПТ не устанавливает факт употребления наркотических веществ и не является
+                  медицинским диагностическим инструментом.
                 </p>
                 <p className="small-note mt-4">
                   Настройки профиля сохраняются в браузере. Результаты и справочник организаций
-                  хранятся в PostgreSQL.
+                  хранятся в локальной базе PostgreSQL. Архив скрывает записи из сводок и сохраняет
+                  историю на диске. Автоматического удаления нет. Срок хранения и резервное
+                  копирование согласуйте с организацией.
                 </p>
               </>
             )}
@@ -261,5 +273,88 @@ export function SettingsPage() {
         </Panel>
       </div>
     </>
+  );
+}
+
+function Classes({ org }: { org: string }) {
+  const qc = useQueryClient();
+  const { data } = useSuspenseQuery(resultsQuery);
+  const [busy, setBusy] = useState(false);
+  const groups = new Map<
+    string,
+    { cycle: string; label: string; original: string; hidden: boolean; n: number }
+  >();
+  for (const r of data) {
+    if (r.organizationId !== org) continue;
+    const original = r.originalGroup || r.group;
+    const key = JSON.stringify([r.cycle, original]);
+    const item = groups.get(key) || {
+      cycle: r.cycle,
+      label: r.group,
+      original,
+      hidden: !!r.classArchived,
+      n: 0,
+    };
+    item.n++;
+    groups.set(key, item);
+  }
+  return (
+    <div className="mt-8 border-t pt-5">
+      <h3 className="font-semibold">Классы и группы · {groups.size}</h3>
+      <p className="small-note my-3">
+        Появляются после импорта. Изменения действуют в пределах выбранной организации и учебного
+        года. Архив скрывает класс из сводок и отчётов, сохраняя все попытки.
+      </p>
+      {[...groups]
+        .sort(
+          (a, b) =>
+            b[1].cycle.localeCompare(a[1].cycle) ||
+            a[1].label.localeCompare(b[1].label, "ru", { numeric: true }),
+        )
+        .map(([key, g]) => {
+          const change = async (rename: boolean) => {
+            const label = rename
+              ? prompt("Новое название класса или группы", g.label)?.trim()
+              : g.label;
+            if (!label || (rename && label === g.label)) return;
+            const action = rename
+              ? "Переименовать «" + g.label + "» в «" + label + "»"
+              : (g.hidden ? "Восстановить" : "Архивировать") + " «" + label + "»";
+            if (!confirm(action + " за " + g.cycle + "? Анкет — " + g.n + ". Данные сохранятся."))
+              return;
+            setBusy(true);
+            try {
+              await post("spt/group", { ...g, org, label, hidden: rename ? g.hidden : !g.hidden });
+              clearGroups();
+              await qc.invalidateQueries({ queryKey: ["results"] });
+              toast.success("Изменения сохранены");
+            } catch (e) {
+              toast.error(String(e));
+            } finally {
+              setBusy(false);
+            }
+          };
+          return (
+            <div key={key} className="flex items-center flex-wrap gap-2 py-3 border-t">
+              <div className="mr-auto min-w-0 break-words">
+                <strong>
+                  {g.label}
+                  {g.hidden ? " · В архиве" : ""}
+                </strong>
+                <p className="small-note">
+                  {g.cycle} · анкет {g.n}
+                  {g.original !== g.label ? " · в файле " + g.original : ""}
+                </p>
+              </div>
+              <Button variant="outline" disabled={busy} onClick={() => change(true)}>
+                Переименовать
+              </Button>
+              <Button variant="ghost" disabled={busy} onClick={() => change(false)}>
+                {g.hidden ? "Восстановить" : "В архив"}
+              </Button>
+            </div>
+          );
+        })}
+    </div>
   );
 }

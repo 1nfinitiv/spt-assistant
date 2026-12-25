@@ -1,7 +1,9 @@
-import { latest } from "@/services/session";
+import { latest, useChoice } from "@/services/session";
+import { request } from "@/services/http-api";
+import { organizationName } from "@/services/mock";
 import { useState } from "react";
 import { useSuspenseQuery } from "@tanstack/react-query";
-import { FileText, Users, Building2, Files, Download, Eye, Check } from "lucide-react";
+import { FileText, Users, Files, Download, Eye, Check } from "lucide-react";
 import { toast } from "sonner";
 import { resultsQuery } from "@/services/api";
 import { filterResults } from "@/services/mock";
@@ -18,35 +20,40 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle, DialogDescription } from "@/components/ui/dialog";
 const types = [
   { name: "Индивидуальный отчёт", icon: FileText },
-  { name: "Групповой отчёт", icon: Users },
-  { name: "Отчёт по организации", icon: Building2 },
-  { name: "Сводный отчёт по циклу", icon: Files },
+  { name: "Отчёт по выборке", icon: Users },
 ];
 export function Reports() {
   const { data: all } = useSuspenseQuery(resultsQuery);
   const data = latest(all);
-  const [type, setType] = useState("Сводный отчёт по циклу");
-  const [filters, setFilters] = useState<Filters>({});
-  const [student, setStudent] = useState(data[0]?.id ?? "");
+  const [type, setType] = useChoice("reports.type", "Отчёт по выборке");
+  const [filters, setFilters] = useChoice<Filters>("reports.filters", {});
+  const [student, setStudent] = useChoice("reports.student", "");
   const [generated, setGenerated] = useState<{ type: string; rows: StudentResult[] } | null>(null);
   const [preview, setPreview] = useState(false);
   const [busy, setBusy] = useState(false);
   const [history, setHistory] = useState<{ type: string; date: string; count: number }[]>([]);
-  function generate() {
-    const rows =
-      type === "Индивидуальный отчёт"
-        ? data.filter((r) => r.id === student)
-        : filterResults(data, filters);
-    if (!rows.length) {
-      toast.error("Нет результатов для выбранных условий");
-      return;
+  const subset = filterResults(data, filters);
+  const individual = type === "Индивидуальный отчёт";
+  const selected = individual ? subset.filter((r) => r.id === student) : subset;
+  async function generate() {
+    if (!selected.length) return;
+    setBusy(true);
+    try {
+      const rows =
+        individual && import.meta.env.VITE_USE_MOCK !== "true"
+          ? [await request<StudentResult>("/api/spt/results/" + encodeURIComponent(student))]
+          : selected;
+      setGenerated({ type, rows });
+      setHistory((h) => [
+        { type, date: new Date().toLocaleString("ru-RU"), count: rows.length },
+        ...h,
+      ]);
+      toast.success("Отчёт сформирован");
+    } catch {
+      toast.error("Не удалось получить данные анкеты");
+    } finally {
+      setBusy(false);
     }
-    setGenerated({ type, rows });
-    setHistory((h) => [
-      { type, date: new Date().toLocaleString("ru-RU"), count: rows.length },
-      ...h,
-    ]);
-    toast.success("Демонстрационный отчёт сформирован");
   }
   async function download(format: "docx" | "pdf" | "xlsx") {
     if (!generated) return;
@@ -62,9 +69,15 @@ export function Reports() {
   }
   return (
     <>
-      <PageHeading title="Отчёты" subtitle="Формирование и экспорт демонстрационных отчётов" />
+      <PageHeading
+        title="Отчёты"
+        subtitle="Выберите одну анкету или сформируйте сводку по организации, классу и периоду"
+      />
       <DemoNotice />
-      <div className="report-types">
+      <div
+        className="report-types"
+        style={{ gridTemplateColumns: "repeat(auto-fit,minmax(min(230px,100%),1fr))" }}
+      >
         {types.map((t) => (
           <Button
             key={t.name}
@@ -83,36 +96,59 @@ export function Reports() {
       <Panel title="Параметры отчёта" subtitle={type}>
         <div className="section-content">
           <div className="report-filters mb-5">
-            {type === "Индивидуальный отчёт" ? (
+            <DataFilters
+              filters={filters}
+              setFilters={(f) => {
+                setFilters(f);
+                setStudent("");
+                setGenerated(null);
+              }}
+              cycle
+              group
+            />
+            {individual && (
               <SelectField
-                label="Код учащегося для отчёта"
+                label="Код обучающегося"
                 value={student}
                 onChange={(v) => {
                   setStudent(v);
                   setGenerated(null);
                 }}
-                options={data.map((r) => ({
-                  value: r.id,
-                  label: r.code + " · " + r.group + " · " + r.cycle + " · " + r.id,
-                }))}
-              />
-            ) : (
-              <DataFilters
-                filters={filters}
-                setFilters={(f) => {
-                  setFilters(f);
-                  setGenerated(null);
-                }}
-                cycle
-                group
+                options={[
+                  { value: "", label: "Выберите код · " + subset.length },
+                  ...subset.map((r) => ({
+                    value: r.id,
+                    label: [r.code, r.group, organizationName(r.organizationId), r.cycle].join(
+                      " · ",
+                    ),
+                  })),
+                ]}
               />
             )}
+            <Button
+              variant="outline"
+              onClick={() => {
+                setFilters({});
+                setStudent("");
+                setGenerated(null);
+              }}
+            >
+              Сбросить фильтры
+            </Button>
           </div>
           <p className="small-note mb-5">
             Проверьте выбранные организации и период. В отчёт попадут последние активные попытки за
             каждый цикл. Отклонённые рекомендации исключены.
           </p>
-          <Button onClick={generate}>
+          <div role="status" className="mb-4 rounded-lg bg-accent p-4 text-sm">
+            <strong>Анкет в отчёте · {selected.length.toLocaleString("ru-RU")}</strong>
+            {!subset.length
+              ? " — измените условия отбора"
+              : individual && !selected.length
+                ? " — выберите обучающегося"
+                : " · " + new Set(selected.map((r) => r.organizationId)).size + " орг."}
+          </div>
+          <Button disabled={!selected.length || busy} onClick={generate}>
             <Files />
             Сформировать отчёт
           </Button>
@@ -141,7 +177,7 @@ export function Reports() {
         </div>
       )}
       <div className="my-6">
-        <Panel title="Сформированные отчёты">
+        <Panel title="Сформировано на этой странице">
           <div className="table-wrap">
             <table className="data-table">
               <thead>

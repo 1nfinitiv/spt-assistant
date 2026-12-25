@@ -22,7 +22,7 @@ export async function seedIfEmpty() {
         [org.id, org.name, org.shortName],
       );
     }
-    if (["1", "check"].includes(process.env.SPT_DEMO || "")) {
+    if (process.env.SPT_SEED_EXAMPLES !== "1" || process.env.SPT_DEMO) {
       await client.query("COMMIT");
       return;
     }

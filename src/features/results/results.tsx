@@ -1,4 +1,6 @@
-import { latest, pending, post } from "@/services/session";
+import { useChoice } from "@/services/session";
+import { workOptions } from "@/services/session";
+import { latest, post } from "@/services/session";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { useState, useMemo } from "react";
@@ -15,7 +17,7 @@ import {
 } from "@tanstack/react-table";
 import { Search, ArrowUpDown, ChevronLeft, ChevronRight, Eye, FilterX } from "lucide-react";
 import { jobsQuery, resultsQuery } from "@/services/api";
-import { filterResults, organizationName, priorityLabels, statusLabels } from "@/services/mock";
+import { filterResults, organizationName, priorityLabels } from "@/services/mock";
 import type { StudentResult, Filters } from "@/types";
 import {
   PageHeading,
@@ -32,15 +34,10 @@ export function Results() {
   const settings = useSettings();
   const { data } = useSuspenseQuery(resultsQuery);
   const navigate = useNavigate();
-  const [filters, setFilters] = useState<Filters>({});
-  const [sorting, setSorting] = useState<SortingState>([]);
+  const [filters, setFilters] = useChoice<Filters>("results.filters", {});
+  const [sorting, setSorting] = useChoice<SortingState>("results.sort", []);
   const columns = useMemo<ColumnDef<StudentResult>[]>(
     () => [
-      {
-        accessorKey: "id",
-        header: "ID результата",
-        cell: (i) => <span className="text-muted-foreground">{String(i.getValue())}</span>,
-      },
       {
         accessorKey: "code",
         header: "Код учащегося",
@@ -64,19 +61,13 @@ export function Results() {
         cell: (i) => formatDate(String(i.getValue())),
       },
       {
-        accessorKey: "status",
-        header: "Обработка",
-        cell: (i) => <Pill value={String(i.getValue())} />,
+        accessorKey: "workState",
+        header: "Работа специалиста",
       },
       {
         accessorKey: "priority",
         header: "Основания для внимания",
-        cell: (i) =>
-          pending(i.row.original) ? (
-            <Pill value="additional" label="На проверку" />
-          ) : (
-            <Pill value={String(i.getValue())} />
-          ),
+        cell: (i) => <Pill value={String(i.getValue())} />,
       },
       {
         id: "actions",
@@ -86,10 +77,9 @@ export function Results() {
     ],
     [],
   );
-  const [view, setView] = useState(
-    typeof window !== "undefined" && window.location.hash === "#review" ? "review" : "latest",
-  );
-  const [batch, setBatch] = useState("");
+  const [view, setView] = useChoice("results.view", "latest");
+  const [batch, setBatch] = useChoice("results.batch", "");
+  const [work, setWork] = useChoice("results.work", "");
   const qc = useQueryClient();
   const [saving, setSaving] = useState(false);
   const filtered = useMemo(
@@ -100,15 +90,10 @@ export function Results() {
           : view === "history"
             ? data.filter((r) => !r.archived)
             : latest(data)
-        ).filter(
-          (r) =>
-            (view !== "review" || pending(r)) &&
-            (!batch || r.batchId === batch) &&
-            (!filters.priority || !pending(r)),
-        ),
+        ).filter((r) => (!batch || r.batchId === batch) && (!work || r.workState === work)),
         filters,
       ),
-    [data, filters, view, batch],
+    [data, filters, view, batch, work],
   );
   const { data: jobs } = useSuspenseQuery(jobsQuery);
   const archive = async () => {
@@ -137,10 +122,22 @@ export function Results() {
     }
   };
 
+  const [page, setPage] = useChoice("results.page", { pageIndex: 0, pageSize: settings.rows });
   const table = useReactTable({
     data: filtered,
     columns,
-    state: { sorting },
+    state: {
+      sorting,
+      pagination: {
+        pageIndex: Math.max(
+          0,
+          Math.min(page.pageIndex, Math.ceil(filtered.length / page.pageSize) - 1),
+        ),
+        pageSize: page.pageSize,
+      },
+    },
+    onPaginationChange: setPage,
+    autoResetPageIndex: false,
     onSortingChange: setSorting,
     getCoreRowModel: getCoreRowModel(),
     getSortedRowModel: getSortedRowModel(),
@@ -166,14 +163,11 @@ export function Results() {
             onChange={(v) => {
               setView(v);
               setBatch("");
+              setWork("");
               update({});
             }}
             options={[
               { value: "latest", label: "Последние попытки" },
-              {
-                value: "review",
-                label: "На проверку (" + latest(data).filter(pending).length + ")",
-              },
               { value: "history", label: "Все попытки" },
               { value: "archive", label: "Архив" },
             ]}
@@ -207,16 +201,23 @@ export function Results() {
               onChange={(e) => update({ ...filters, search: e.target.value })}
             />
           </div>
-          <DataFilters cycle group filters={filters} setFilters={update} />
           <SelectField
-            label="Статус обработки"
-            value={filters.status ?? ""}
-            onChange={(v) => update({ ...filters, status: v })}
-            options={[
-              { value: "", label: "Все статусы" },
-              ...Object.entries(statusLabels).map(([value, label]) => ({ value, label })),
-            ]}
+            label="Работа специалиста"
+            value={work}
+            onChange={(v) => {
+              setWork(v);
+              table.setPageIndex(0);
+            }}
+            options={[{ value: "", label: "Все этапы работы" }, ...workOptions]}
           />
+          <DataFilters
+            includeArchive={view !== "latest"}
+            cycle
+            group
+            filters={filters}
+            setFilters={update}
+          />
+
           <SelectField
             label="Приоритет"
             value={filters.priority ?? ""}
@@ -233,6 +234,7 @@ export function Results() {
             aria-label="Сбросить фильтры"
             onClick={() => {
               setBatch("");
+              setWork("");
               update({});
             }}
           >

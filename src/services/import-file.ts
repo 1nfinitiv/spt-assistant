@@ -68,9 +68,9 @@ export async function validateFile(file: File, existing: string[]): Promise<File
           continue;
         }
         const age = Number(a[2]);
-        const values = a
-          .slice(6, 39)
-          .map((v) => (String(v).trim() === "" ? null : Number(String(v).replace(",", "."))));
+        const values = Array.from({ length: 33 }, (_, j) => a[j + 6] ?? "").map((v) =>
+          String(v).trim() === "" ? null : Number(String(v).replace(",", ".")),
+        );
         const level = String(a[header.indexOf("Группа риска")] ?? "")
           .toLowerCase()
           .trim()
@@ -83,10 +83,11 @@ export async function validateFile(file: File, existing: string[]): Promise<File
         const stens = values.slice(17);
         if (
           !Number.isInteger(age) ||
-          age < 7 ||
+          age < 13 ||
           age > 100 ||
-          !a[1] ||
+          !/^[АAВBСC](-130|-170)?$/iu.test(String(a[1]).trim()) ||
           !a[3] ||
+          !schoolClass ||
           !a[4] ||
           !["", "низкая", "высокая", "высочайшая"].includes(level) ||
           values.some((v) => v !== null && (!Number.isFinite(v) || v < 0)) ||
@@ -98,7 +99,11 @@ export async function validateFile(file: File, existing: string[]): Promise<File
         }
         const year = String(a[header.indexOf("Цикл")] || file.name).match(/20\d\d/)?.[0] || "2025";
         Object.assign(r, {
-          "Класс / группа": String(a[4]),
+          "Класс / группа": schoolClass,
+          extra: columns.slice(40, 44).flatMap((k) => {
+            const v = String(a[header.indexOf(k)] ?? "").trim();
+            return v ? [k + " — " + v.slice(0, 120) + "."] : [];
+          }),
           "Возрастная категория":
             age < 13 || age > 18
               ? age + " лет"

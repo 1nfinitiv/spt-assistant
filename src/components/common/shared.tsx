@@ -4,7 +4,7 @@ import { useSchools } from "@/services/session";
 import { Info, SearchX } from "lucide-react";
 import type { ReactNode } from "react";
 import type { Filters } from "@/types";
-import { organizations, priorityLabels, statusLabels, recommendationLabels } from "@/services/mock";
+import { priorityLabels, statusLabels, recommendationLabels } from "@/services/mock";
 export function PageHeading({
   title,
   subtitle,
@@ -112,16 +112,24 @@ export function DataFilters({
   setFilters,
   cycle = false,
   group = false,
+  includeArchive = false,
 }: {
   filters: Filters;
   setFilters: (f: Filters) => void;
   cycle?: boolean;
   group?: boolean;
+  includeArchive?: boolean;
 }) {
   const organizations = useSchools();
   const { data: rows = [] } = useQuery(resultsQuery);
-  const ages = [...new Set(rows.map((r) => r.age))].sort();
-  const groups = [...new Set(rows.map((r) => r.group))].sort((a, b) =>
+  const active = includeArchive ? rows : rows.filter((r) => !r.classArchived && !r.archived);
+  const available = active.filter(
+    (r) =>
+      (!filters.organization || r.organizationId === filters.organization) &&
+      (!filters.cycle || r.cycle === filters.cycle),
+  );
+  const ages = [...new Set(available.map((r) => r.age))].sort();
+  const groups = [...new Set(available.map((r) => r.group))].sort((a, b) =>
     a.localeCompare(b, "ru", { numeric: true }),
   );
   return (
@@ -130,20 +138,20 @@ export function DataFilters({
         <SelectField
           label="Цикл тестирования"
           value={filters.cycle ?? ""}
-          onChange={(v) => setFilters({ ...filters, cycle: v })}
+          onChange={(v) => setFilters({ ...filters, group: "", age: "", cycle: v })}
           options={[
             { value: "", label: "Все циклы" },
-            { value: "2027–2028", label: "2027–2028 учебный год" },
-            { value: "2026–2027", label: "2026–2027 учебный год" },
-            { value: "2024–2025", label: "2024–2025 учебный год" },
-            { value: "2025–2026", label: "2025–2026 учебный год" },
+            ...Array.from(new Set(rows.map((r) => r.cycle)))
+              .sort()
+              .reverse()
+              .map((value) => ({ value, label: value + " учебный год" })),
           ]}
         />
       )}
       <SelectField
         label="Образовательная организация"
         value={filters.organization ?? ""}
-        onChange={(v) => setFilters({ ...filters, organization: v })}
+        onChange={(v) => setFilters({ ...filters, group: "", age: "", organization: v })}
         options={[
           { value: "", label: "Все организации" },
           ...organizations.map((o) => ({ value: o.id, label: o.shortName })),

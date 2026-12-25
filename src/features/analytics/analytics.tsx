@@ -1,5 +1,6 @@
-import { latest, pending, useSchools } from "@/services/session";
-import { useState } from "react";
+import { useChoice } from "@/services/session";
+import { latest, useSchools } from "@/services/session";
+
 import { useSuspenseQuery } from "@tanstack/react-query";
 import {
   ResponsiveContainer,
@@ -15,23 +16,21 @@ import {
 } from "recharts";
 import { FilterX } from "lucide-react";
 import { resultsQuery } from "@/services/api";
-import { filterResults, organizations } from "@/services/mock";
+import { filterResults } from "@/services/mock";
 import type { Filters } from "@/types";
 import { PageHeading, DemoNotice, Panel, DataFilters, Empty } from "@/components/common/shared";
 import { Distribution, chartColors } from "@/components/common/charts";
 import { Button } from "@/components/ui/button";
 export function Analytics() {
   const { data: all } = useSuspenseQuery(resultsQuery);
-  const [filters, setFilters] = useState<Filters>({});
+  const [filters, setFilters] = useChoice<Filters>("analytics.filters", {});
   const organizations = useSchools();
   const data = filterResults(latest(all), filters);
   const ageData = [...new Set(data.map((r) => r.age))].sort().map((age) => ({
     name: age,
-    review: data.filter((r) => r.age === age && pending(r)).length,
-    none: data.filter((r) => !pending(r) && r.age === age && r.priority === "none").length,
-    additional: data.filter((r) => !pending(r) && r.age === age && r.priority === "additional")
-      .length,
-    first: data.filter((r) => !pending(r) && r.age === age && r.priority === "first").length,
+    none: data.filter((r) => r.age === age && r.priority === "none").length,
+    additional: data.filter((r) => r.age === age && r.priority === "additional").length,
+    first: data.filter((r) => r.age === age && r.priority === "first").length,
   }));
   const orgData = organizations.map((o) => ({
     name: o.shortName
@@ -40,10 +39,12 @@ export function Analytics() {
     total: data.filter((r) => r.organizationId === o.id).length,
     done: data.filter((r) => r.organizationId === o.id && r.status === "done").length,
   }));
-  const indicators = ["Тревожность", "Импульсивность", "Самоэффективность"].map((name) => {
-    const values = data
-      .filter((r) => !pending(r))
-      .flatMap((r) => r.analysis.indicators.filter((i) => i.name === name).map((i) => i.value));
+  const indicators = [
+    ...new Set(data.flatMap((r) => r.analysis.indicators.map((i) => i.name))),
+  ].map((name) => {
+    const values = data.flatMap((r) =>
+      r.analysis.indicators.filter((i) => i.name === name).map((i) => i.value),
+    );
     return {
       name,
       value: values.length
@@ -103,7 +104,6 @@ export function Analytics() {
                     }}
                   />
                   <Legend wrapperStyle={{ fontSize: 10 }} />
-                  <Bar name="На проверку" dataKey="review" stackId="a" fill={chartColors.muted} />
                   <Bar name="Без оснований" dataKey="none" stackId="a" fill={chartColors.none} />
                   <Bar
                     name="Дополнительное"
@@ -122,39 +122,24 @@ export function Analytics() {
               </ResponsiveContainer>
             </div>
           </Panel>
-          <Panel title="Распределение показателей" subtitle="Средние стэны · без анкет на проверке">
-            <div className="chart-box">
-              <ResponsiveContainer width="100%" height="100%">
-                <BarChart
-                  data={indicators}
-                  layout="vertical"
-                  margin={{ left: 30, right: 20 }}
-                  barSize={25}
-                >
-                  <CartesianGrid stroke="var(--border)" horizontal={false} />
-                  <XAxis type="number" domain={[0, 10]} axisLine={false} tickLine={false} />
-                  <YAxis
-                    type="category"
-                    dataKey="name"
-                    width={110}
-                    axisLine={false}
-                    tickLine={false}
-                  />
-                  <Tooltip
-                    contentStyle={{
-                      background: "var(--card)",
-                      borderColor: "var(--border)",
-                      fontSize: 11,
-                    }}
-                  />
-                  <Bar
-                    name="Среднее значение"
-                    dataKey="value"
-                    fill={chartColors.none}
-                    radius={[0, 4, 4, 0]}
-                  />
-                </BarChart>
-              </ResponsiveContainer>
+          <Panel title="Психологические шкалы" subtitle="Средний стэн и число анкет с показателем">
+            <div className="section-content max-h-96 overflow-auto">
+              {indicators.map((i) => (
+                <div key={i.name} className="mb-4">
+                  <div className="flex gap-3 justify-between text-xs">
+                    <span>{i.name}</span>
+                    <strong className="whitespace-nowrap">
+                      {i.value} / 10 ·{" "}
+                      {
+                        data.filter((r) => r.analysis.indicators.some((v) => v.name === i.name))
+                          .length
+                      }{" "}
+                      анкет
+                    </strong>
+                  </div>
+                  <progress className="w-full h-2 accent-primary" value={i.value ?? 0} max={10} />
+                </div>
+              ))}
             </div>
           </Panel>
           <Panel title="Статистика по организациям" subtitle="Всего анкет и завершённая обработка">

@@ -1,6 +1,6 @@
-import { pending, post } from "@/services/session";
+import { workOptions, post } from "@/services/session";
 import { exportReport } from "@/services/reports";
-import { generatePlan } from "@/services/http-api";
+import { request, generatePlan } from "@/services/http-api";
 import { useState } from "react";
 import { useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
@@ -12,6 +12,7 @@ import { organizationName } from "@/services/mock";
 import type { Recommendation } from "@/types";
 import {
   PageHeading,
+  SelectField,
   DemoNotice,
   Panel,
   Pill,
@@ -24,7 +25,13 @@ export function ResultDetail({ id }: { id: string }) {
   const { data } = useSuspenseQuery(resultsQuery);
   const client = useQueryClient();
   const settings = useSettings();
-  const result = data.find((r) => r.id === id);
+  const { data: result } = useSuspenseQuery({
+    queryKey: ["results", "detail", id],
+    queryFn: () =>
+      import.meta.env.VITE_USE_MOCK === "true"
+        ? Promise.resolve(data.find((r) => r.id === id) ?? null)
+        : request<import("@/types").StudentResult>("/api/spt/results/" + encodeURIComponent(id)),
+  });
   const [modal, setModal] = useState<{ type: "edit" | "comment"; rec?: Recommendation } | null>(
     null,
   );
@@ -52,7 +59,7 @@ export function ResultDetail({ id }: { id: string }) {
           modal.rec.id,
           "edited",
           text,
-          "Специалист изменил пример рекомендации.",
+          "Специалист изменил рекомендацию.",
           settings.name,
         );
       else await api.addComment(id, text, settings.name);
@@ -67,13 +74,9 @@ export function ResultDetail({ id }: { id: string }) {
     if (
       !result ||
       !confirm(
-        action === "verify"
-          ? "Данные и применённые поправки сверены с источником? Анкета вернётся в распределение по приоритетам без пересчёта баллов."
-          : action === "recheck"
-            ? "Снова отложить приоритет и вернуть анкету на проверку?"
-            : action === "archive"
-              ? "Убрать анкету из сводок? Её можно восстановить из архива."
-              : "Восстановить анкету?",
+        action === "archive"
+          ? "Убрать анкету из сводок? Её можно восстановить из архива."
+          : "Восстановить анкету?",
       )
     )
       return;
@@ -106,7 +109,10 @@ export function ResultDetail({ id }: { id: string }) {
         <ArrowLeft size={14} />
         Все результаты СПТ
       </Link>
-      <PageHeading title={result.code} subtitle={`Индивидуальный результат · ${result.id}`}>
+      <PageHeading
+        title={result.code}
+        subtitle={result.classArchived ? "Класс в архиве" : "Индивидуальный результат"}
+      >
         <Pill value={result.status} />
         {(["docx", "pdf", "xlsx"] as const).map((f) => (
           <Button
@@ -163,48 +169,28 @@ export function ResultDetail({ id }: { id: string }) {
       {result.archived && (
         <p className="panel p-5 mb-4">Анкета в архиве. В сводке не учитывается.</p>
       )}
-      {result.review && (
-        <Panel
-          title={pending(result) ? "На проверку · приоритет отложен" : "Проверено специалистом"}
-        >
-          <div className="section-content">
-            <p className="mb-3">{result.review}</p>
-            {pending(result) && (
-              <>
-                <ol className="review-steps">
-                  <li>
-                    Сопоставьте код, учебный год, форму, пол и категорию ОВЗ с исходной выгрузкой.
-                  </li>
-                  <li>
-                    Сверьте пропуски, баллы и стэны по указанной таблице. Если превышен порог шкалы
-                    коррекции, уточните у оператора СПТ, применены ли поправки по действующей
-                    методике.
-                  </li>
-                  <li>
-                    Если данные нельзя подтвердить, оставьте анкету на проверке и добавьте
-                    комментарий. При ошибке загрузите исправленную анкету как новую попытку.
-                  </li>
-                </ol>
-                <p className="small-note mb-4">
-                  Подтверждение открывает план беседы и включает последнюю активную попытку в
-                  распределение приоритетов. Баллы и прогноз остаются прежними.
-                </p>
-              </>
-            )}
-            {!pending(result) && !result.archived && (
-              <Button variant="outline" disabled={busy} onClick={() => mark("recheck")}>
-                Вернуть на проверку
-              </Button>
-            )}
-            {pending(result) && !result.archived && (
-              <Button disabled={busy} onClick={() => mark("verify")}>
-                Подтвердить сверку анкеты
-              </Button>
-            )}
-          </div>
-        </Panel>
-      )}
-      {!pending(result) && !result.archived && result.grounds.includes("CatBoost") && (
+      <div className="panel mb-5 p-4 flex flex-wrap items-center gap-4">
+        <strong>Работа специалиста</strong>
+        {result.archived ? (
+          <span>{result.workState}</span>
+        ) : (
+          <SelectField
+            label="Статус работы"
+            value={result.workState || "Не рассмотрено"}
+            options={workOptions}
+            onChange={async (state) => {
+              try {
+                await post("spt/work", { id, state, user: settings.name });
+                await client.invalidateQueries({ queryKey: ["results"] });
+                toast.success("Статус сохранён");
+              } catch (e) {
+                toast.error(String(e));
+              }
+            }}
+          />
+        )}
+      </div>
+      {!result.archived && (
         <Panel
           title="План беседы"
           subtitle="Ответ появится под кнопкой. Каждая версия сохраняется в рекомендациях."
@@ -242,7 +228,7 @@ export function ResultDetail({ id }: { id: string }) {
                 }
               }}
             >
-              {generating ? "Qwen готовит план…" : "Сформировать план с Qwen"}
+              {generating ? "ИИ-ассистент готовит план…" : "Сформировать план беседы"}
             </Button>
             {result.analysis.recommendations
               .filter((r) => r.title.includes("черновик ИИ"))
@@ -250,7 +236,7 @@ export function ResultDetail({ id }: { id: string }) {
               .map((r) => (
                 <div key={r.id} id="generated-plan" className="mt-5 bg-accent rounded-lg p-5">
                   <strong>
-                    Ответ Qwen ·{" "}
+                    План ИИ-ассистента ·{" "}
                     {r.status === "rejected"
                       ? "отклонён"
                       : r.status === "edited"
@@ -276,16 +262,7 @@ export function ResultDetail({ id }: { id: string }) {
           </div>
         </Panel>
       )}
-      <Panel
-        title="Общая информация"
-        action={
-          pending(result) ? (
-            <Pill value="additional" label="На проверку" />
-          ) : (
-            <Pill value={result.priority} />
-          )
-        }
-      >
+      <Panel title="Общая информация" action={<Pill value={result.priority} />}>
         <dl className="info-grid">
           {[
             ["Образовательная организация", organizationName(result.organizationId)],
@@ -303,17 +280,10 @@ export function ResultDetail({ id }: { id: string }) {
         </dl>
       </Panel>
       <div className="detail-grid my-6">
-        <Panel
-          title="Результаты анализа"
-          subtitle={
-            result.grounds.includes("CatBoost")
-              ? "Стэны из файла · 1–10. Сверка не меняет исходные данные."
-              : "Пример"
-          }
-        >
+        <Panel title="Результаты анализа" subtitle="Стэны из выгрузки · от 1 до 10">
           <div className="section-content">
             <p className="small-note mb-5">
-              {result.grounds}. Значения не используются для постановки диагноза или определения
+              {result.grounds} Значения не используются для постановки диагноза или определения
               официальной категории.
             </p>
             {result.analysis.indicators.map((i) => (
@@ -324,7 +294,7 @@ export function ResultDetail({ id }: { id: string }) {
                 </div>
                 <progress
                   className="w-full h-1.5 accent-primary"
-                  max={result.grounds.includes("CatBoost") ? 10 : 100}
+                  max={10}
                   value={i.value}
                   aria-label={i.name}
                 />
@@ -334,66 +304,62 @@ export function ResultDetail({ id }: { id: string }) {
           </div>
         </Panel>
         <Panel
-          title={pending(result) ? "Ожидается сверка данных" : "Рекомендации для специалиста"}
+          title="Рекомендации для специалиста"
           subtitle="Шаблоны и история черновиков · требуется решение специалиста"
         >
-          {!pending(result) &&
-            result.analysis.recommendations.map((rec) => (
-              <article key={rec.id} className="recommendation">
-                <Pill value={rec.status} />
-                <h3>{rec.title}</h3>
-                <p
-                  className={
-                    rec.title.includes("черновик ИИ")
-                      ? "ai-plan whitespace-pre-wrap"
-                      : "whitespace-pre-wrap"
-                  }
+          {result.analysis.recommendations.map((rec) => (
+            <article key={rec.id} className="recommendation">
+              <Pill value={rec.status} />
+              <h3>{rec.title}</h3>
+              <p
+                className={
+                  rec.title.includes("черновик ИИ")
+                    ? "ai-plan whitespace-pre-wrap"
+                    : "whitespace-pre-wrap"
+                }
+              >
+                {rec.description}
+              </p>
+              <div className="small-note mt-3 flex gap-2 items-start">
+                <BookOpen size={14} className="shrink-0 mt-1" />
+                <span>{rec.source}</span>
+              </div>
+              <div className="recommendation-actions">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || rec.status === "confirmed"}
+                  onClick={() => update(rec, "confirmed")}
                 >
-                  {rec.description}
-                </p>
-                <div className="small-note mt-3 flex gap-2 items-start">
-                  <BookOpen size={14} className="shrink-0 mt-1" />
-                  <span>{rec.source}</span>
-                </div>
-                <div className="recommendation-actions">
-                  <Button
-                    size="sm"
-                    variant="outline"
-                    disabled={busy || rec.status === "confirmed"}
-                    onClick={() => update(rec, "confirmed")}
-                  >
-                    <Check />
-                    Подтвердить рекомендацию
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() => {
-                      setText(rec.description);
-                      setModal({ type: "edit", rec });
-                    }}
-                  >
-                    <Pencil />
-                    Отредактировать
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={busy || rec.status === "rejected"}
-                    onClick={() => update(rec, "rejected")}
-                  >
-                    <X />
-                    Отклонить
-                  </Button>
-                </div>
-              </article>
-            ))}
+                  <Check />
+                  Подтвердить рекомендацию
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    setText(rec.description);
+                    setModal({ type: "edit", rec });
+                  }}
+                >
+                  <Pencil />
+                  Отредактировать
+                </Button>
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  disabled={busy || rec.status === "rejected"}
+                  onClick={() => update(rec, "rejected")}
+                >
+                  <X />
+                  Отклонить
+                </Button>
+              </div>
+            </article>
+          ))}
         </Panel>
       </div>
-      <Panel
-        title="История изменений"
-        subtitle="Все действия специалиста в демонстрационном хранилище"
-      >
+      <Panel title="История изменений" subtitle="Действия специалиста по этой анкете">
         {result.analysis.history.map((h, i) => (
           <div className="history-item" key={`${h.date}-${i}`}>
             <div className="flex flex-wrap justify-between gap-2">
@@ -415,9 +381,7 @@ export function ResultDetail({ id }: { id: string }) {
       >
         <DialogContent>
           <DialogTitle>
-            {modal?.type === "edit"
-              ? "Редактирование примера рекомендации"
-              : "Добавить комментарий"}
+            {modal?.type === "edit" ? "Редактирование рекомендации" : "Добавить комментарий"}
           </DialogTitle>
           <DialogDescription>Изменение будет записано в историю результата.</DialogDescription>
           <textarea

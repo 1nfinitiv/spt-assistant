@@ -1,5 +1,6 @@
-import { latest, pending, useSchools } from "@/services/session";
-import { useState } from "react";
+import { useChoice } from "@/services/session";
+import { latest, useSchools } from "@/services/session";
+
 import { useSuspenseQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import {
@@ -19,7 +20,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { resultsQuery, jobsQuery } from "@/services/api";
-import { organizations, filterResults } from "@/services/mock";
+import { filterResults } from "@/services/mock";
 import {
   PageHeading,
   DemoNotice,
@@ -33,15 +34,15 @@ import { Button } from "@/components/ui/button";
 export function Dashboard() {
   const { data: all } = useSuspenseQuery(resultsQuery);
   const { data: jobs } = useSuspenseQuery(jobsQuery);
-  const [cycle, setCycle] = useState("2025–2026");
+  const [cycle, setCycle] = useChoice("dashboard.cycle", all[0]?.cycle || "2025–2026");
   const schools = useSchools();
-  const [org, setOrg] = useState("");
-  const [group, setGroup] = useState("");
+  const [org, setOrg] = useChoice("dashboard.org", "");
+  const [group, setGroup] = useChoice("dashboard.group", "");
   const organizations = schools.filter((o) => !org || o.id === org);
   const scope = filterResults(latest(all), { cycle, organization: org });
   const data = scope.filter((r) => !group || r.group === group);
-  const review = data.filter(pending);
-  const processed = data.filter((r) => !pending(r));
+
+  const processed = data;
   const done = data.filter((r) => r.status === "done").length;
   const first = processed.filter((r) => r.priority === "first");
   const additional = processed.filter((r) => r.priority === "additional");
@@ -76,9 +77,11 @@ export function Dashboard() {
       color: "text-warning bg-warning-soft",
     },
     {
-      label: "На проверку",
-      value: formatNumber(review.length),
-      foot: "Сверить достоверность и полноту",
+      label: "Не рассмотрено",
+      value: formatNumber(
+        data.filter((r) => !r.workState || r.workState === "Не рассмотрено").length,
+      ),
+      foot: "Статус работы специалиста",
       icon: CheckCheck,
       color: "text-success bg-success-soft",
     },
@@ -99,10 +102,10 @@ export function Dashboard() {
               setGroup("");
             }}
             options={[
-              { value: "2027–2028", label: "2027–2028 учебный год" },
-              { value: "2026–2027", label: "2026–2027 учебный год" },
-              { value: "2024–2025", label: "2024–2025 учебный год" },
-              { value: "2025–2026", label: "2025–2026 учебный год" },
+              ...Array.from(new Set([cycle, ...all.map((r) => r.cycle)]))
+                .sort()
+                .reverse()
+                .map((value) => ({ value, label: value + " учебный год" })),
             ]}
           />
         </div>
@@ -139,6 +142,16 @@ export function Dashboard() {
                 .map((value) => ({ value, label: value })),
             ]}
           />
+          <Button
+            variant="outline"
+            onClick={() => {
+              setOrg("");
+              setGroup("");
+              setCycle(all[0]?.cycle || "2025–2026");
+            }}
+          >
+            Сбросить фильтры
+          </Button>
           <span className="small-note">
             Показатели и диаграмма · {cycle} · по одной анкете на ученика в организации
           </span>
@@ -166,25 +179,6 @@ export function Dashboard() {
           </article>
         ))}
       </div>
-      {review.length > 0 && (
-        <div className="panel mb-5 p-4 flex gap-4 items-center flex-wrap">
-          <strong>На проверку · {review.length}</strong>
-          <span className="small-note">Пока не входят в категории внимания</span>
-          {review.slice(0, 4).map((r) => (
-            <Link
-              className="text-primary text-sm"
-              key={r.id}
-              to="/results/$id"
-              params={{ id: r.id }}
-            >
-              {r.code}
-            </Link>
-          ))}
-          <Link to="/results" hash="review" className="text-primary text-sm">
-            К списку анкет →
-          </Link>
-        </div>
-      )}
       <div className="dashboard-top">
         <Panel
           title="Распределение результатов"
@@ -251,7 +245,7 @@ export function Dashboard() {
                       <td>{completed}</td>
                       <td>
                         <span className="text-attention font-semibold">
-                          {rows.filter((r) => !pending(r) && r.priority !== "none").length}
+                          {rows.filter((r) => r.priority !== "none").length}
                         </span>
                       </td>
                       <td>
@@ -333,8 +327,7 @@ export function Dashboard() {
               <div>
                 <strong>{r.code}</strong>
                 <p>
-                  {organizations.find((o) => o.id === r.organizationId)?.shortName} · {r.group}{" "}
-                  класс
+                  {organizations.find((o) => o.id === r.organizationId)?.shortName} · {r.group}
                 </p>
               </div>
               <ChevronRight size={15} />
