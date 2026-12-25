@@ -74,3 +74,32 @@ it("в сводном отчёте нет кодов учеников", () => {
   expect(text).toContain("Приоритет работы");
   expect(reportLines("Индивидуальный отчёт", [a]).join(" ")).toContain(a.code);
 });
+
+it("сводка показывает этап и ресурс по классу, а служебная подпись скрыта", () => {
+  const a = createResult(1);
+  a.workState = "В работе";
+  a.analysis.indicators = [
+    { id: "sten8", name: "Принятие родителями", value: 9, explanation: "Фактор защиты" },
+  ];
+  a.analysis.recommendations[0]!.source = "ЕМ СПТ, материалы 7 и 8 · вопросы составлены командой";
+  const lines = reportLines("Отчёт по выборке", [a]).join(" ");
+  expect(lines).toContain("В работе - 1");
+  expect(lines).toContain(a.group + " - всего 1");
+  expect(lines).toContain("Принятие родителями (8–10 стэнов) - 1 из 1");
+  expect(reportLines("Индивидуальный отчёт", [a]).join(" ")).not.toContain(
+    "вопросы составлены командой",
+  );
+});
+
+it("оформляет разделы обоих отчётов и сохраняет исходную группу", () => {
+  const a = createResult(1);
+  a.grounds = "Группа риска по выгрузке — низкая. Форма А.";
+  for (const type of ["Индивидуальный отчёт", "Отчёт по выборке"]) {
+    const lines = reportLines(type, [a]);
+    expect(lines.join(" ")).not.toContain("·");
+    expect(lines).toContain(
+      type === "Индивидуальный отчёт" ? "1. Обучающийся" : "1. Состав выборки",
+    );
+    if (type === "Отчёт по выборке") expect(lines).toContain("низкая - 1");
+  }
+});

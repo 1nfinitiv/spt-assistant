@@ -1,5 +1,5 @@
 import { workOptions, post } from "@/services/session";
-import { exportReport } from "@/services/reports";
+import { exportReport, showSource } from "@/services/reports";
 import { request, generatePlan } from "@/services/http-api";
 import { useState } from "react";
 import { useSuspenseQuery, useQueryClient } from "@tanstack/react-query";
@@ -246,7 +246,7 @@ export function ResultDetail({ id }: { id: string }) {
                           : "требует проверки"}
                   </strong>
                   <p className="whitespace-pre-wrap my-3">{r.description}</p>
-                  <p className="small-note">{r.source}</p>
+                  {showSource(r.source) && <p className="small-note">{r.source}</p>}
                   <Button
                     className="mt-3"
                     variant="outline"
@@ -320,10 +320,12 @@ export function ResultDetail({ id }: { id: string }) {
               >
                 {rec.description}
               </p>
-              <div className="small-note mt-3 flex gap-2 items-start">
-                <BookOpen size={14} className="shrink-0 mt-1" />
-                <span>{rec.source}</span>
-              </div>
+              {showSource(rec.source) && (
+                <div className="small-note mt-3 flex gap-2 items-start">
+                  <BookOpen size={14} className="shrink-0 mt-1" />
+                  <span>{rec.source}</span>
+                </div>
+              )}
               <div className="recommendation-actions">
                 <Button
                   size="sm"

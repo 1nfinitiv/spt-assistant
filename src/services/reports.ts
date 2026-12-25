@@ -2,7 +2,31 @@ import columns from "./columns.json";
 import { settingsStore } from "./settings";
 import type { StudentResult } from "@/types";
 import { organizationName, priorityLabels } from "./mock";
+export function showSource(source: string) {
+  return Boolean(source) && !source.includes("вопросы составлены командой");
+}
+const sectionTitles = new Set([
+  "1. Обучающийся",
+  "2. Профиль по шкалам",
+  "3. План работы",
+  "4. Заключение специалиста",
+  "1. Состав выборки",
+  "2. Приоритет работы",
+  "3. Основания для внимания",
+  "4. Выраженные факторы защиты",
+  "5. Классы и группы",
+  "6. Работа специалиста",
+  "7. Следующие шаги",
+]);
+export function sectionTitle(line: string) {
+  return sectionTitles.has(line);
+}
 export function reportLines(type: string, data: StudentResult[]) {
+  return buildReport(type, data).map((line) =>
+    line.replace(/\s*·\s*/g, " - ").replaceAll(" — ", " - "),
+  );
+}
+function buildReport(type: string, data: StudentResult[]) {
   const spec = settingsStore.get();
   const unique = (values: string[]) => [...new Set(values)].sort();
   const list = (values: string[]) => {
@@ -10,7 +34,7 @@ export function reportLines(type: string, data: StudentResult[]) {
     return a.slice(0, 8).join(", ") + (a.length > 8 ? " и ещё " + (a.length - 8) : "");
   };
   const header = [
-    "СПТ Ассистент   /   Для специалиста",
+    "СПТ Ассистент - Для специалиста",
     type,
     ...(data.some(
       (r) =>
@@ -20,34 +44,34 @@ export function reportLines(type: string, data: StudentResult[]) {
       ? ["ДЕМОНСТРАЦИОННЫЙ ОТЧЁТ"]
       : []),
     list(data.map((r) => organizationName(r.organizationId))),
-    "Учебный год · " +
+    "Учебный год - " +
       list(data.map((r) => r.cycle)) +
-      "     Классы и группы · " +
+      " - Классы и группы - " +
       list(data.map((r) => r.group)),
-    spec.name + "   ·   " + spec.role + "   ·   " + new Date().toLocaleDateString("ru-RU"),
+    spec.name + " - " + spec.role + " - " + new Date().toLocaleDateString("ru-RU"),
   ];
   const footer = ["Конфиденциально. Окончательное решение принимает педагог-психолог."];
   if (type === "Индивидуальный отчёт") {
     const r = data[0]!;
     return [
       ...header,
-      "01   Обучающийся",
-      r.code + "   ·   " + r.age + "   ·   " + priorityLabels[r.priority],
+      "1. Обучающийся",
+      r.code + " - " + r.age + " - " + priorityLabels[r.priority],
       r.grounds,
-      "02   Профиль по шкалам",
+      "2. Профиль по шкалам",
       ...r.analysis.indicators.map(
         (i) =>
           i.value +
           " / 10     " +
           i.name +
-          (i.explanation.endsWith("проверить") ? "   ·   обратить внимание" : ""),
+          (i.explanation.endsWith("проверить") ? " - обратить внимание" : ""),
       ),
-      "03   План работы",
+      "3. План работы",
       ...r.analysis.recommendations
         .filter((v) => v.status !== "rejected")
         .flatMap((v) => [
           v.title +
-            "   ·   " +
+            " - " +
             {
               rejected: "отклонено",
               confirmed: "подтверждено",
@@ -55,53 +79,92 @@ export function reportLines(type: string, data: StudentResult[]) {
               example: "черновик",
             }[v.status],
           ...v.description.split("\n"),
-          v.source,
+          ...(showSource(v.source) ? [v.source] : []),
         ]),
-      "04   Заключение специалиста",
+      "4. Заключение специалиста",
       "________________________________________________________",
       ...footer,
     ];
   }
-  const counts = columns
-    .slice(6, 22)
-    .map((name, j) => {
-      let available = 0,
-        marked = 0;
-      for (const r of data) {
-        const v = r.analysis.indicators.find((i) => i.name === name)?.value;
-        if (v) {
-          available++;
-          if (j < 8 ? v >= 8 : v <= 3) marked++;
-        }
+  const classes = new Map<
+    string,
+    { name: string; first: number; additional: number; none: number }
+  >();
+  const stages = new Map<string, number>();
+  for (const r of data) {
+    const key = JSON.stringify([r.organizationId, r.cycle, r.group]);
+    const entry = classes.get(key) ?? {
+      name: [organizationName(r.organizationId), r.cycle, r.group].join(" - "),
+      first: 0,
+      additional: 0,
+      none: 0,
+    };
+    entry[r.priority]++;
+    classes.set(key, entry);
+    const stage = r.workState || "Не рассмотрено";
+    stages.set(stage, (stages.get(stage) ?? 0) + 1);
+  }
+  const measures = columns.slice(6, 22).map((name, j) => {
+    let available = 0,
+      marked = 0,
+      resource = 0;
+    for (const r of data) {
+      const v = r.analysis.indicators.find((i) => i.name === name)?.value;
+      if (v) {
+        available++;
+        if (j >= 8 && v >= 8) resource++;
+        if (j < 8 ? v >= 8 : v <= 3) marked++;
       }
-      return { name, available, marked };
-    })
-    .filter((v) => v.marked)
-    .sort((a, b) => b.marked - a.marked);
+    }
+    return { name, available, marked, resource };
+  });
+  const resources = measures.filter((v) => v.resource).sort((a, b) => b.resource - a.resource);
+  const counts = measures.filter((v) => v.marked).sort((a, b) => b.marked - a.marked);
   const groups = ["низкая", "высокая", "высочайшая"].map(
     (level) =>
       level +
-      "   ·   " +
+      " - " +
       data.filter((r) => r.grounds.startsWith("Группа риска по выгрузке — " + level + ".")).length,
   );
   return [
     ...header,
-    "01   Состав выборки",
-    "Последних активных анкет   ·   " + data.length,
+    "1. Состав выборки",
+    "Последних активных анкет - " + data.length,
     "Группа риска по выгрузке",
     ...groups,
-    "Предварительная оценка без исходной группы   ·   " +
+    "Предварительная оценка без исходной группы - " +
       data.filter((r) => r.grounds.startsWith("Предварительная")).length,
-    "02   Приоритет работы",
+    "2. Приоритет работы",
     ...Object.entries(priorityLabels).map(([k, label]) => {
       const n = data.filter((r) => r.priority === k).length;
-      return label + "   ·   " + n + "   (" + ((100 * n) / data.length).toFixed(1) + " %)";
+      return label + " - " + n + "   (" + ((100 * n) / data.length).toFixed(1) + " %)";
     }),
-    "03   Основания для внимания",
+    "3. Основания для внимания",
     "Риск 8–10 или защита 1–3. Одна анкета может учитываться по нескольким шкалам.",
-    ...counts.map((v) => v.name + "   ·   " + v.marked + " из " + v.available),
+    ...counts.map((v) => v.name + " - " + v.marked + " из " + v.available),
     ...(!counts.length ? ["Крайних значений по доступным шкалам нет."] : []),
-    "04   Следующие шаги",
+    "4. Выраженные факторы защиты",
+    ...resources.map((v) => v.name + " (8–10 стэнов) - " + v.resource + " из " + v.available),
+    ...(!resources.length ? ["Среди доступных шкал защиты нет значений 8–10."] : []),
+    "5. Классы и группы",
+    ...Array.from(classes.values())
+      .sort((a, b) => a.name.localeCompare(b.name, "ru", { numeric: true }))
+      .map(
+        (g) =>
+          g.name +
+          " - всего " +
+          (g.first + g.additional + g.none) +
+          ", первоочередное внимание - " +
+          g.first +
+          ", дополнительное - " +
+          g.additional +
+          ", без дополнительных оснований - " +
+          g.none +
+          ".",
+      ),
+    "6. Работа специалиста",
+    ...Array.from(stages, ([stage, n]) => stage + " - " + n),
+    "7. Следующие шаги",
     ...(data.some((r) => r.priority === "first")
       ? [
           "В первую очередь рассмотрите индивидуальные результаты с высокой и высочайшей оценкой риска.",
@@ -147,14 +210,14 @@ export async function exportReport(
           Специалист: settingsStore.get().name,
           Цикл: r.cycle,
           Этап: r.workState,
-          ...Object.fromEntries(r.analysis.indicators.map((i) => ["Стэн · " + i.name, i.value])),
+          ...Object.fromEntries(r.analysis.indicators.map((i) => ["Стэн - " + i.name, i.value])),
           Приоритет: priorityLabels[r.priority],
           Основания: r.grounds,
           Действия: r.analysis.recommendations
             .filter((rec) => rec.status !== "rejected")
             .map((rec) => rec.description)
             .join("\n"),
-          Примечание: "Конфиденциально · для специалиста",
+          Примечание: "Конфиденциально - для специалиста",
         })),
       ),
       "Анкеты",
@@ -173,26 +236,66 @@ export async function exportReport(
   }
   const lines = reportLines(type, data);
   if (format === "docx") {
-    const { Document, Packer, Paragraph, TextRun } = await import("docx");
+    const {
+      Document,
+      Packer,
+      Paragraph,
+      TextRun,
+      Header,
+      PageNumber,
+      AlignmentType,
+      convertMillimetersToTwip: mm,
+    } = await import("docx");
     const doc = new Document({
       sections: [
         {
-          children: lines.map(
-            (line, i) =>
-              new Paragraph({
-                children: [
-                  new TextRun({
-                    text: line,
-                    font: "Calibri",
-                    color: i <= 1 || /^0\d /.test(line) ? "13675F" : "243449",
-                    bold: i <= 1 || /^0\d /.test(line),
-                    size: i === 1 ? 36 : /^0\d /.test(line) ? 27 : 22,
-                  }),
-                ],
-                keepNext: i <= 1 || /^0\d /.test(line),
-                spacing: { before: /^0\d /.test(line) ? 260 : 0, after: 100 },
-              }),
-          ),
+          properties: {
+            titlePage: true,
+            page: {
+              size: { width: mm(210), height: mm(297) },
+              margin: { left: mm(20), right: mm(10), top: mm(20), bottom: mm(20), header: mm(10) },
+            },
+          },
+          headers: {
+            first: new Header({ children: [new Paragraph("")] }),
+            default: new Header({
+              children: [
+                new Paragraph({
+                  alignment: AlignmentType.CENTER,
+                  children: [
+                    new TextRun({
+                      font: "Times New Roman",
+                      size: 24,
+                      color: "000000",
+                      children: [PageNumber.CURRENT],
+                    }),
+                  ],
+                }),
+              ],
+            }),
+          },
+          children: lines.map((line, i) => {
+            const title = i === 1,
+              heading = sectionTitle(line);
+            const keepHeading = i <= 1 || heading;
+            return new Paragraph({
+              alignment: AlignmentType.LEFT,
+              children: [
+                new TextRun({
+                  text: line,
+                  font: "Times New Roman",
+                  color: "000000",
+                  bold: title || heading,
+                  size: title || heading ? 28 : 24,
+                }),
+              ],
+              keepNext:
+                keepHeading || line === "Группа риска по выгрузке" || line.includes(" - черновик"),
+              widowControl: true,
+              keepLines: line.length < 450,
+              spacing: { before: heading ? 210 : 0, after: heading || title ? 140 : 70, line: 276 },
+            });
+          }),
         },
       ],
     });
@@ -207,58 +310,68 @@ export async function exportReport(
   canvas.height = 1754;
   const ctx = canvas.getContext("2d");
   if (!ctx) throw new Error("Не удалось создать PDF");
-  let y = 76;
-  let page = 0;
-  const start = () => {
-    ctx.fillStyle = "#ffffff";
-    ctx.fillRect(0, 0, canvas.width, canvas.height);
-    ctx.fillStyle = "#263849";
-    ctx.font = "22px Manrope";
-    y = 76;
-  };
-  const flush = () => {
-    ctx.fillStyle = "#526775";
-    ctx.font = "18px Manrope";
-    ctx.fillText(
-      "СПТ Ассистент     /     Для специалиста                                         " +
-        (page + 1),
-      80,
-      1700,
-    );
-    if (page > 0) pdf.addPage();
-    pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, 210, 297);
+  // A4 at 150 dpi. Keep the same margins and type scale as in Word.
+  const mm = canvas.width / 210;
+  const left = 20 * mm,
+    width = canvas.width - left - 10 * mm,
+    bottom = canvas.height - 20 * mm;
+  const font = (points: number, bold = false) =>
+    (bold ? "bold " : "") + (points * 150) / 72 + 'px "Times New Roman", serif';
+  let y = 0,
+    page = 0;
+  function startPage() {
+    if (page > 0) {
+      pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, 210, 297);
+      pdf.addPage();
+    }
     page++;
-  };
-  start();
-  for (const line of lines) {
-    const heading = /^0\d /.test(line) || line === type;
-    if (heading && y > 1510) {
-      flush();
-      start();
-    }
-    if (heading) y += 18;
-    ctx.fillStyle = heading ? "#13675F" : "#263849";
-    ctx.font = heading ? "bold 30px Manrope" : "22px Manrope";
-    const words = line.split(" ");
-    let current = "";
-    for (const word of words) {
-      if (ctx.measureText(`${current} ${word}`).width > 1080) {
-        if (y > 1640) {
-          flush();
-          start();
-        }
-        ctx.fillText(current, 80, y);
-        y += 32;
-        current = word;
-      } else current = current ? `${current} ${word}` : word;
-    }
-    if (y > 1640) {
-      flush();
-      start();
-    }
-    ctx.fillText(current, 80, y);
-    y += heading ? 46 : 33;
+    ctx!.fillStyle = "white";
+    ctx!.fillRect(0, 0, canvas.width, canvas.height);
+    ctx!.fillStyle = "black";
+    ctx!.textBaseline = "top";
+    ctx!.font = font(12);
+    ctx!.textAlign = "center";
+    if (page > 1) ctx!.fillText(String(page), canvas.width / 2, 10 * mm);
+    y = 20 * mm;
   }
-  flush();
+  startPage();
+  lines.forEach((line, i) => {
+    const heading = sectionTitle(line),
+      title = i === 1;
+    const face = font(title || heading ? 14 : 12, heading || title);
+    const height = title || heading ? 39 : 33;
+    ctx.font = face;
+    const parts: string[] = [];
+    let part = "";
+    for (const word of line.split(/\s+/)) {
+      if (part && ctx.measureText(part + " " + word).width > width) {
+        parts.push(part);
+        part = "";
+      }
+      if (part) part += " ";
+      if (ctx.measureText(word).width <= width) part += word;
+      else
+        for (const ch of word) {
+          if (ctx.measureText(part + ch).width > width) {
+            parts.push(part);
+            part = "";
+          }
+          part += ch;
+        }
+    }
+    if (part) parts.push(part);
+    if (heading) y += 20;
+    const required = height * parts.length + (heading ? 90 : 0);
+    if (y + required > bottom && required < bottom - 20 * mm) startPage();
+    for (const text of parts) {
+      if (y + height > bottom) startPage();
+      ctx.font = face;
+      ctx.textAlign = "left";
+      ctx.fillText(text, left, y);
+      y += height;
+    }
+    y += heading || title ? 14 : 7;
+  });
+  pdf.addImage(canvas.toDataURL("image/png"), "PNG", 0, 0, 210, 297);
   pdf.save(name);
 }

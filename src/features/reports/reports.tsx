@@ -7,7 +7,7 @@ import { FileText, Users, Files, Download, Eye, Check } from "lucide-react";
 import { toast } from "sonner";
 import { resultsQuery } from "@/services/api";
 import { filterResults } from "@/services/mock";
-import { exportReport, reportLines } from "@/services/reports";
+import { exportReport, reportLines, sectionTitle } from "@/services/reports";
 import type { Filters, StudentResult } from "@/types";
 import {
   PageHeading,
@@ -207,8 +207,23 @@ export function Reports() {
           <DialogDescription>
             Черновик для специалиста · проверьте перед использованием
           </DialogDescription>
-          <div className="max-h-[55vh] overflow-auto text-xs leading-loose whitespace-pre-wrap border-t border-border pt-4">
-            {generated && reportLines(generated.type, generated.rows).join("\n")}
+          <div
+            className="max-h-[55vh] overflow-auto bg-white text-black text-left text-[12pt] leading-snug p-5 break-words"
+            style={{ fontFamily: '"Times New Roman",serif' }}
+          >
+            {generated &&
+              reportLines(generated.type, generated.rows).map((line, i) => (
+                <p
+                  key={i}
+                  className={
+                    sectionTitle(line) || i === 1
+                      ? "text-left text-[14pt] font-bold mt-4 mb-2"
+                      : "mb-1"
+                  }
+                >
+                  {line}
+                </p>
+              ))}
           </div>
         </DialogContent>
       </Dialog>
